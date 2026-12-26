@@ -1,48 +1,136 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Copy, Layers, Plus, X, Check } from "lucide-react";
-import { GATEWAY_URL, INDEXER_URL, type AgentRecord, type VaultSummary, truncateMid } from "@/lib/api";
+import { useCallback, useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowDownToLine,
+  ArrowUpRight,
+  Bot,
+  CheckCircle2,
+  Database,
+  Layers,
+  Loader2,
+  LockKeyhole,
+  Plus,
+  ShieldCheck,
+} from "lucide-react";
+import {
+  GATEWAY_URL,
+  INDEXER_URL,
+  type AgentRecord,
+  type IndexedTransaction,
+  type SupportedAsset,
+  type VaultSummary,
+  truncateMid,
+} from "@/lib/api";
+import {
+  AssetSelector,
+  Badge,
+  CopyButton,
+  DEFAULT_PQ_CONTROLLER_ID,
+  DEFAULT_VAULT_CONTRACT_ID,
+  Dot,
+  Drawer,
+  PageHeading,
+  Panel,
+  PanelHeading,
+  SUPPORTED_ASSETS,
+} from "@/components/console/ui";
+
+function formatStroopsBigInt(raw: bigint): string {
+  const unit = BigInt(10000000);
+  const whole = raw / unit;
+  const frac = (raw % unit).toString().padStart(7, "0");
+  return `${whole}.${frac}`;
+}
 
 export default function VaultDashboardPage() {
   const [summary, setSummary] = useState<VaultSummary | null>(null);
   const [agents, setAgents] = useState<AgentRecord[]>([]);
-  const [x402Inflows, setX402Inflows] = useState<Record<string, string>>({});
+  const [x402Inflows, setX402Inflows] = useState<Record<SupportedAsset, string>>({
+    EURC: "0.0000000",
+    USDT0: "0.0000000",
+    USDC: "0.0000000",
+  });
+  const [x402InflowsCapped, setX402InflowsCapped] = useState(false);
+  const [selectedAsset, setSelectedAsset] = useState<SupportedAsset>("USDT0");
+  const [selectedSubId, setSelectedSubId] = useState<string>("1001");
+  const [depositAmount, setDepositAmount] = useState<string>("10.0000000");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [newAlias, setNewAlias] = useState("");
   const [creating, setCreating] = useState(false);
-  const [copied, setCopied] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     try {
-      const [sumRes, agRes, statsRes] = await Promise.all([
+      const [sumRes, agRes, x402Res] = await Promise.all([
         fetch(`${GATEWAY_URL}/api/v1/vault/summary`),
         fetch(`${GATEWAY_URL}/api/v1/agents`),
-        fetch(`${INDEXER_URL}/v1/stats`).catch(() => null),
+        fetch(`${INDEXER_URL}/v1/transactions?protocol=x402&limit=200`),
       ]);
+
+      const failures: string[] = [];
+      if (!sumRes.ok) failures.push(`vault summary (${sumRes.status})`);
+      if (!agRes.ok) failures.push(`agents (${agRes.status})`);
+      if (!x402Res.ok) failures.push(`x402 inflows (${x402Res.status})`);
+
       if (sumRes.ok) setSummary(await sumRes.json());
       if (agRes.ok) {
         const data = await agRes.json();
-        setAgents(data.agents || []);
+        const loaded: AgentRecord[] = data.agents || [];
+        setAgents(loaded);
+        if (loaded.length > 0) {
+          setSelectedSubId((prev) => (loaded.some((a) => a.subId === prev) ? prev : loaded[0].subId));
+        }
       }
-      if (statsRes && statsRes.ok) {
-        const statsData = await statsRes.json();
-        const byAsset = statsData.byAsset || {};
+      if (x402Res.ok) {
+        const x402Data = (await x402Res.json()) as {
+          items?: IndexedTransaction[];
+          total?: number;
+        };
+        const totals: Record<SupportedAsset, bigint> = {
+          EURC: BigInt(0),
+          USDT0: BigInt(0),
+          USDC: BigInt(0),
+        };
+        for (const item of x402Data.items || []) {
+          const sym = (item.asset_symbol || "").toUpperCase();
+          if (sym === "EURC" || sym === "USDT0" || sym === "USDC") {
+            if (/^\d+$/.test(item.amount_raw || "")) {
+              totals[sym] += BigInt(item.amount_raw);
+            }
+          }
+        }
         setX402Inflows({
-          EURC: byAsset.EURC?.volume || "0.0000000",
-          USDT0: byAsset.USDT0?.volume || "0.0000000",
-          USDC: byAsset.USDC?.volume || "0.0000000",
+          EURC: formatStroopsBigInt(totals.EURC),
+          USDT0: formatStroopsBigInt(totals.USDT0),
+          USDC: formatStroopsBigInt(totals.USDC),
         });
+        setX402InflowsCapped(
+          Number(x402Data.total ?? 0) > (x402Data.items?.length ?? 0)
+        );
+      }
+
+      if (failures.length > 0) {
+        setError(
+          `Some live endpoints failed: ${failures.join(", ")}. If hosted on Render Free Tier, wait ~30s for cold start and retry.`
+        );
       }
     } catch (err) {
-      setError((err as Error).message);
+      setError(
+        `Unable to reach gateway or indexer (${(err as Error).message}). If hosted on Render Free Tier, services may still be waking up.`
+      );
+    } finally {
+      setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
     void refresh();
-  }, []);
+  }, [refresh]);
 
   async function handleProvision(e: React.FormEvent) {
     e.preventDefault();
@@ -69,203 +157,352 @@ export default function VaultDashboardPage() {
     }
   }
 
-  function copyText(value: string) {
-    navigator.clipboard?.writeText(value);
-    setCopied(value);
-    setTimeout(() => setCopied(null), 1500);
-  }
+  const vaultBalanceNum = Number(summary?.balances?.[selectedAsset] ?? 0);
+  const vaultLiabilityNum = Number(summary?.liabilities?.[selectedAsset] ?? 0);
+  const solvent = vaultBalanceNum >= vaultLiabilityNum;
+  const reserve = Math.max(0, vaultBalanceNum - vaultLiabilityNum).toFixed(7);
+  const vaultContractId = summary?.vaultContractId || DEFAULT_VAULT_CONTRACT_ID;
+  const pqContractId = summary?.pqControllerContractId || DEFAULT_PQ_CONTROLLER_ID;
+  const selectedAgent = agents.find((a) => a.subId === selectedSubId) || agents[0] || null;
+  const selectedAssetMeta = summary?.assets?.find((a) => a.symbol === selectedAsset);
+
+  const parsedStroops = (() => {
+    const n = Number(depositAmount);
+    if (!Number.isFinite(n) || n <= 0) return "0";
+    return Math.round(n * 1e7).toString();
+  })();
+
+  const invokePreview = selectedAgent
+    ? `stellar contract invoke --id ${vaultContractId} --network testnet -- deposit_muxed --from <YOUR_G_ADDR> --to ${selectedAgent.muxedAddress} --asset ${selectedAssetMeta?.contractId || "<ASSET_SAC_ID>"} --amount ${parsedStroops}`
+    : "";
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight">CAP-84 Shared Muxed Vault</h2>
-          <p className="text-sm text-slate-400 mt-1">
-            Omnibus smart contract vault with isolated <code className="text-cyan-400">uint64 sub_id</code> accounting and SEP-23 <code className="text-[#A78BFA]">W...</code> strkeys.
-          </p>
-        </div>
+    <>
+      <PageHeading
+        eyebrow="ONE VAULT. EVERY AGENT."
+        title="CAP-84 Shared"
+        accent="Muxed Vault"
+        description="A single Soroban omnibus vault with isolated uint64 sub_id accounting and SEP-23 W... strkeys."
+      >
         <button
           type="button"
+          className="button primary small"
           onClick={() => setDrawerOpen(true)}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#7C5CFF] hover:bg-[#6D4AFF] text-white font-semibold text-sm"
         >
-          <Plus className="w-4 h-4" />
+          <Plus size={14} />
           Provision New Agent
         </button>
-      </div>
+      </PageHeading>
 
-      {error && (
-        <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-mono">
-          {error}
-        </div>
-      )}
-
-      <div className="card-panel p-5 space-y-3">
-        <div className="text-xs font-mono text-slate-400 flex items-center gap-2">
-          <Layers className="w-4 h-4 text-[#7C5CFF]" />
-          Master Muxed Vault Address (CAP-84 W... Strkey)
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <code className="text-sm font-mono text-[#A78BFA] break-all bg-[#07090F] px-3 py-2 rounded-lg border border-[#1F2A44] flex-1">
-            {summary?.masterMuxedAddress || "Loading..."}
-          </code>
-          {summary?.masterMuxedAddress && (
+      {error ? (
+        <div className="wallet-banner flex items-start gap-2" role="alert">
+          <AlertTriangle size={15} className="shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <div>{error}</div>
             <button
               type="button"
-              onClick={() => copyText(summary.masterMuxedAddress)}
-              className="px-3 py-2 rounded-lg border border-[#1F2A44] bg-[#07090F] hover:bg-[#12192A] text-xs font-mono flex items-center gap-1.5"
+              className="underline font-semibold text-[10px]"
+              onClick={() => void refresh()}
             >
-              {copied === summary.masterMuxedAddress ? (
-                <Check className="w-3.5 h-3.5 text-emerald-400" />
-              ) : (
-                <Copy className="w-3.5 h-3.5 text-slate-400" />
-              )}
-              Copy
+              Retry vault sync
             </button>
-          )}
+          </div>
         </div>
-        <div className="flex flex-wrap gap-6 text-[11px] font-mono text-slate-400 pt-1">
-          <span>
-            Vault Contract:{" "}
-            <span className="text-slate-200">
-              {summary?.vaultContractId ? truncateMid(summary.vaultContractId, 10, 6) : "—"}
-            </span>
-          </span>
-          <span>
-            PQ Controller:{" "}
-            <span className="text-slate-200">
-              {summary?.pqControllerContractId
-                ? truncateMid(summary.pqControllerContractId, 10, 6)
-                : "—"}
-            </span>
-          </span>
-          <span>
-            Batch Nonce: <span className="text-cyan-300">{summary?.batchNonce ?? 1}</span>
-          </span>
-        </div>
-      </div>
+      ) : null}
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {(["EURC", "USDT0", "USDC"] as const).map((asset) => (
-          <div key={asset} className="card-panel p-5">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-mono text-slate-400">Pooled {asset}</span>
-              <span className="badge-pill bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                7 decimals
+      {loading && !summary ? (
+        <div className="inset-panel mb-5 flex items-center gap-2 text-[11px] mono text-muted-foreground">
+          <Loader2 size={14} className="spinner" />
+          Loading live on-chain vault balances and Supabase agents…
+        </div>
+      ) : null}
+
+      <div className="vault-stats">
+        <Panel className="stat-card">
+          <div className="stat-top">
+            On-Chain Vault Balance
+            <LockKeyhole />
+          </div>
+          <div className="vault-value mono">
+            {summary?.balances?.[selectedAsset] ?? "0.0000000"}
+            <small>{selectedAsset}</small>
+          </div>
+          <div className="balance-extras mono">
+            {SUPPORTED_ASSETS.filter((a) => a !== selectedAsset).map((a) => (
+              <span key={a}>
+                {summary?.balances?.[a] ?? "0.0000000"} {a}
               </span>
-            </div>
-            <div className="text-2xl font-bold font-mono text-white">
-              {summary?.balances?.[asset] ?? "0.0000000"}
-            </div>
-            <div className="text-[11px] font-mono text-slate-500 mt-1">
+            ))}
+          </div>
+        </Panel>
+
+        <Panel className="stat-card">
+          <div className="stat-top">
+            Total Agent Liabilities
+            <ShieldCheck />
+          </div>
+          <div className="vault-value mono">
+            {summary?.liabilities?.[selectedAsset] ?? "0.0000000"}
+            <small>{selectedAsset}</small>
+          </div>
+          <div className="space-y-1">
+            <Badge tone={solvent ? "mint" : "warn"}>
+              <CheckCircle2 size={11} />
+              {solvent ? "Solvent · Exact to the Stroop" : "Check liabilities"}
+            </Badge>
+            <div className="mono text-[9px] text-muted-foreground pt-1">
               On-chain liability (deposit_muxed):{" "}
-              <span className="text-emerald-300">
-                {summary?.liabilities?.[asset] ?? "0.0000000"} {asset}
+              <span className="text-foreground font-semibold">
+                {summary?.liabilities?.[selectedAsset] ?? "0.0000000"} {selectedAsset}
               </span>
             </div>
-            <div className="text-[11px] font-mono text-slate-500 mt-0.5">
-              Indexed x402 inflows (transfer):{" "}
-              <span className="text-cyan-300">
-                {x402Inflows[asset] ?? "0.0000000"} {asset}
+            <div className="mono text-[9px] text-muted-foreground">
+              Indexed x402 inflows{x402InflowsCapped ? " (latest 200)" : ""}:{" "}
+              <span className="text-violet font-semibold">
+                {x402Inflows[selectedAsset]} {selectedAsset}
               </span>
             </div>
           </div>
-        ))}
+        </Panel>
+
+        <Panel className="stat-card">
+          <div className="stat-top">
+            Vault Contract State
+            <Database />
+          </div>
+          <div className="flex items-end gap-3 mt-4 mb-3">
+            <span className="stat-value !m-0">{summary?.batchNonce ?? "—"}</span>
+            <span className="text-[10px] text-muted-foreground pb-1">Batch nonce</span>
+          </div>
+          <div className="contract-row">
+            <span className="mono">{truncateMid(vaultContractId, 8, 6)}</span>
+            <CopyButton value={vaultContractId} label="Copy vault contract ID" />
+          </div>
+          <div className="flex items-center justify-between text-[9px] text-muted-foreground mt-1">
+            <span>pq_controller: {truncateMid(pqContractId, 6, 4)}</span>
+            <a
+              href={`https://lab.stellar.org/r/testnet/contract/${vaultContractId}`}
+              target="_blank"
+              rel="noreferrer"
+              className="text-violet font-semibold hover:underline inline-flex items-center gap-0.5"
+            >
+              Lab <ArrowUpRight size={10} />
+            </a>
+          </div>
+        </Panel>
       </div>
 
-      <div className="card-panel overflow-hidden">
-        <div className="p-4 border-b border-[#1F2A44] flex items-center justify-between">
-          <h3 className="text-sm font-semibold">Tenant / AI Agent Directory</h3>
-          <span className="text-xs font-mono text-slate-500">{agents.length} registered</span>
+      <Panel className="mb-5">
+        <div className="panel-body !py-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+            <Layers size={14} className="text-violet" />
+            Master Muxed Vault Address (CAP-84 W... Strkey)
+          </div>
+          <div className="flex items-center gap-2 flex-1 min-w-[260px] justify-end">
+            <code className="mono text-[11px] text-violet break-all">
+              {summary?.masterMuxedAddress || "Loading…"}
+            </code>
+            {summary?.masterMuxedAddress ? (
+              <CopyButton value={summary.masterMuxedAddress} label="Copy master muxed address" />
+            ) : null}
+          </div>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs font-mono">
-            <thead className="bg-[#0B0F1A] text-slate-400 border-b border-[#1F2A44]">
-              <tr>
-                <th className="px-4 py-3">Alias</th>
-                <th className="px-4 py-3">uint64 sub_id</th>
-                <th className="px-4 py-3">Derived W... Address</th>
-                <th className="px-4 py-3 text-right">EURC</th>
-                <th className="px-4 py-3 text-right">USDT0</th>
-                <th className="px-4 py-3 text-right">USDC</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#1F2A44]">
-              {agents.map((ag) => (
-                <tr key={ag.subId} className="hover:bg-[#12192A]/60">
-                  <td className="px-4 py-3 text-white font-semibold font-sans">{ag.alias}</td>
-                  <td className="px-4 py-3 text-cyan-300">{ag.subId}</td>
-                  <td className="px-4 py-3 text-[#A78BFA]">
-                    <div className="flex items-center gap-2">
-                      <span>{truncateMid(ag.muxedAddress, 10, 8)}</span>
-                      <button
-                        type="button"
-                        onClick={() => copyText(ag.muxedAddress)}
-                        className="text-slate-500 hover:text-white"
-                        aria-label={`Copy address for ${ag.alias}`}
-                      >
-                        {copied === ag.muxedAddress ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 text-right text-slate-200">{ag.balances.EURC}</td>
-                  <td className="px-4 py-3 text-right text-slate-200">{ag.balances.USDT0}</td>
-                  <td className="px-4 py-3 text-right text-slate-200">{ag.balances.USDC}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      </Panel>
 
-      {drawerOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex justify-end">
-          <div className="w-full max-w-md bg-[#0B0F1A] border-l border-[#1F2A44] h-full p-6 flex flex-col">
-            <div className="flex items-center justify-between pb-4 border-b border-[#1F2A44]">
-              <h3 className="text-lg font-bold">Provision New Agent</h3>
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(false)}
-                className="text-slate-400 hover:text-white"
-                aria-label="Close drawer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+      <div className="vault-workspace">
+        <div>
+          <Panel>
+            <PanelHeading
+              icon={<Bot />}
+              title="Agent sub-accounts"
+              detail="Live Supabase registry & on-chain virtual balances"
+            >
+              <Badge>{agents.length} Registered</Badge>
+            </PanelHeading>
+            <div className="table-scroll">
+              <table className="console-table">
+                <thead>
+                  <tr>
+                    <th>Agent / sub_id</th>
+                    <th>Derived W...</th>
+                    <th className="text-right">EURC</th>
+                    <th className="text-right">USDT0</th>
+                    <th className="text-right">USDC</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {agents.map((ag) => (
+                    <tr key={ag.subId}>
+                      <td>
+                        <div className="agent-cell">
+                          <span className="agent-avatar">
+                            <Bot size={15} />
+                          </span>
+                          <div>
+                            <div className="font-medium text-foreground">{ag.alias}</div>
+                            <div className="agent-label mono">#{ag.subId}</div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="mono text-violet">
+                        <div className="flex items-center gap-1.5">
+                          <span>{truncateMid(ag.muxedAddress, 8, 6)}</span>
+                          <CopyButton
+                            value={ag.muxedAddress}
+                            label={`Copy address for ${ag.alias}`}
+                          />
+                        </div>
+                      </td>
+                      <td className="mono text-right">{ag.balances.EURC}</td>
+                      <td className="mono text-right">{ag.balances.USDT0}</td>
+                      <td className="mono text-right">{ag.balances.USDC}</td>
+                      <td>
+                        <Badge tone="mint">
+                          <Dot />
+                          Active
+                        </Badge>
+                      </td>
+                    </tr>
+                  ))}
+                  {agents.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="text-center text-muted-foreground py-8">
+                        {loading ? "Loading registered agents…" : error ? "Unable to load agents." : "No agents registered yet."}
+                      </td>
+                    </tr>
+                  ) : null}
+                </tbody>
+              </table>
             </div>
-            <form onSubmit={handleProvision} className="mt-6 space-y-4 flex-1">
-              <div>
-                <label className="block text-xs font-mono text-slate-400 mb-2">
-                  Agent / Tenant Alias
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newAlias}
-                  onChange={(e) => setNewAlias(e.target.value)}
-                  placeholder="e.g. arbitrage-copilot-01"
-                  className="w-full rounded-lg bg-[#07090F] border border-[#1F2A44] px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-[#7C5CFF]"
-                />
-              </div>
-              <p className="text-xs text-slate-400">
-                Assigns the next unique <code className="text-cyan-400">uint64 sub_id</code> and
-                derives a valid SEP-23 / CAP-84 <code className="text-[#A78BFA]">W...</code> muxed
-                contract address bound to the omnibus vault.
+            <div className="table-bottom">
+              <span>CAP-84 · Isolated sub-account accounting</span>
+              <span className="mono">{agents.length} sub-accounts</span>
+            </div>
+          </Panel>
+
+          <div className="solvency-note">
+            <ShieldCheck size={20} />
+            <div>
+              <h3>Every liability has a home.</h3>
+              <p>
+                The vault maintains a{" "}
+                <span className="mono font-semibold text-foreground">
+                  {reserve} {selectedAsset}
+                </span>{" "}
+                unallocated reserve above total on-chain agent liabilities (e.g., loose x402
+                transfers sent directly to <span className="mono">W...</span>).
               </p>
-              <button
-                type="submit"
-                disabled={creating}
-                className="w-full py-2.5 rounded-lg bg-[#7C5CFF] hover:bg-[#6D4AFF] text-white font-semibold text-sm disabled:opacity-50"
-              >
-                {creating ? "Provisioning..." : "Create Agent & Derive W... Address"}
-              </button>
-            </form>
+            </div>
           </div>
         </div>
-      )}
-    </div>
+
+        <Panel>
+          <PanelHeading
+            icon={<ArrowDownToLine />}
+            title="Deposit instructions"
+            detail="Invoke real deposit_muxed on Stellar Testnet"
+          >
+            <Badge tone="violet">deposit_muxed</Badge>
+          </PanelHeading>
+          <div className="panel-body space-y-4">
+            <div className="field-group !mb-0">
+              <label className="field-label" htmlFor="agent-select">
+                Agent sub-account
+              </label>
+              <select
+                id="agent-select"
+                className="console-select w-full mono"
+                value={selectedSubId}
+                onChange={(e) => setSelectedSubId(e.target.value)}
+              >
+                {agents.map((a) => (
+                  <option key={a.subId} value={a.subId}>
+                    #{a.subId} · {a.alias}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field-group !mb-0">
+              <div className="field-label">Asset</div>
+              <AssetSelector value={selectedAsset} onChange={setSelectedAsset} />
+            </div>
+
+            <div className="field-group !mb-0">
+              <label className="field-label" htmlFor="deposit-amount">
+                Amount<span>{selectedAsset} (7 decimals)</span>
+              </label>
+              <input
+                id="deposit-amount"
+                className="text-field mono"
+                inputMode="decimal"
+                placeholder="10.0000000"
+                value={depositAmount}
+                onChange={(e) => setDepositAmount(e.target.value)}
+              />
+            </div>
+
+            {selectedAgent ? (
+              <div className="inset-panel space-y-2">
+                <div className="flex items-center justify-between text-[9px] text-muted-foreground uppercase tracking-wider">
+                  <span>Exact CLI invocation (real Testnet tx)</span>
+                  <CopyButton value={invokePreview} label="Copy deposit_muxed CLI command" />
+                </div>
+                <pre className="mono text-[9px] text-foreground whitespace-pre-wrap break-all leading-relaxed">
+                  {invokePreview}
+                </pre>
+              </div>
+            ) : null}
+
+            <a
+              href={`https://lab.stellar.org/r/testnet/contract/${vaultContractId}`}
+              target="_blank"
+              rel="noreferrer"
+              className="button primary full"
+            >
+              Open vault_mux in Stellar Lab <ArrowUpRight size={14} />
+            </a>
+
+            <p className="helper">
+              Browser-based <span className="mono">deposit_muxed</span> signing is not wired yet —
+              balances above are read live from Testnet RPC with zero local/simulated crediting.
+            </p>
+          </div>
+        </Panel>
+      </div>
+
+      <Drawer
+        open={drawerOpen}
+        title="Provision New Agent"
+        description="Registers a new agent in Supabase and derives its unique CAP-84 W... muxed contract address."
+        onClose={() => setDrawerOpen(false)}
+      >
+        <form onSubmit={handleProvision} className="space-y-4">
+          <div className="field-group !mb-0">
+            <label className="field-label" htmlFor="new-agent-alias">
+              Agent / Tenant Alias
+            </label>
+            <input
+              id="new-agent-alias"
+              type="text"
+              required
+              value={newAlias}
+              onChange={(e) => setNewAlias(e.target.value)}
+              placeholder="e.g. arbitrage-copilot-01"
+              className="text-field"
+            />
+          </div>
+          <p className="helper">
+            Assigns the next unique <code className="mono text-primary">uint64 sub_id</code> and
+            derives a valid SEP-23 / CAP-84 <code className="mono text-violet">W...</code> strkey
+            bound to <code className="mono">{truncateMid(vaultContractId, 8, 6)}</code>.
+          </p>
+          <button type="submit" disabled={creating} className="button primary full">
+            {creating ? "Provisioning…" : "Create Agent & Derive W... Address"}
+          </button>
+        </form>
+      </Drawer>
+    </>
   );
 }

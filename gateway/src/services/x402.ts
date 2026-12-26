@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import {
+  Account,
   Address,
   Contract,
   Keypair,
@@ -160,6 +161,8 @@ export async function verifyAndSettlePayment(
   const facilitator = new FacilitatorExactStellarScheme([facilitatorSigner], {
     rpcConfig: { url: config.rpcUrl },
     areFeesSponsored: true,
+    // Official Testnet USDC/EURC SAC simulations can exceed the SDK's default 50,000 stroop ceiling.
+    maxTransactionFeeStroops: 5_000_000,
   });
 
   // @x402/stellar v2.35.0 validates transferEvent.to against the base C... contract address.
@@ -285,18 +288,19 @@ export async function prepareUnsignedX402Tx(
   const latest = await server.getLatestLedger();
   const validUntilLedgerSeq = latest.sequence + config.ledgerTtl;
 
-  const feePayerAddr =
-    config.facilitatorSecretKey && StrKey.isValidEd25519SecretSeed(config.facilitatorSecretKey)
-      ? Keypair.fromSecret(config.facilitatorSecretKey).publicKey()
-      : payerAddress;
-  const feeAccount = await server.getAccount(feePayerAddr);
+  // @x402/stellar requires:
+  //   1. tx.source !== facilitator (avoids invalid_exact_stellar_payload_unsafe_tx_or_op_source)
+  //   2. tx.source !== payer (forces sorobanCredentialsAddress instead of sorobanCredentialsSourceAccount,
+  //      avoiding invalid_exact_stellar_payload_unsupported_credential_type).
+  // The facilitator rebuilds the tx with its own sourceAccount and wraps fees during settle().
+  const placeholderAccount = new Account(Keypair.random().publicKey(), "0");
 
   const destinationBase = StrKey.isValidMuxedContract(matchingReq.payTo)
     ? decodeMuxedContractId(matchingReq.payTo).contractId
     : matchingReq.payTo;
 
   const tokenContract = new Contract(assetContractId);
-  const tx = new TransactionBuilder(feeAccount, {
+  const tx = new TransactionBuilder(placeholderAccount, {
     fee: "10000",
     networkPassphrase: config.networkPassphrase,
   })

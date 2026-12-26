@@ -8,9 +8,16 @@ assert_port_free() {
   local port="$1"
   node -e "
     const net = require('net');
-    const s = net.createServer();
-    s.once('error', () => { console.error('FAIL: Port $port is already in use.'); process.exit(1); });
-    s.listen($port, '127.0.0.1', () => s.close(() => process.exit(0)));
+    const c = net.createConnection({ port: $port, host: '127.0.0.1' });
+    c.setTimeout(500);
+    c.once('connect', () => { c.destroy(); console.error('FAIL: Port $port is already in use.'); process.exit(1); });
+    const tryBind = () => {
+      const s = net.createServer();
+      s.once('error', () => { console.error('FAIL: Port $port is already in use.'); process.exit(1); });
+      s.listen($port, '0.0.0.0', () => s.close(() => process.exit(0)));
+    };
+    c.once('error', tryBind);
+    c.once('timeout', () => { c.destroy(); tryBind(); });
   "
 }
 

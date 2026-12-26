@@ -1,21 +1,37 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowRight,
+  ArrowUpRight,
   Bot,
-  CheckCircle2,
+  Check,
+  ChevronDown,
   Code2,
-  ExternalLink,
+  Cpu,
+  Globe,
   Loader2,
-  ShieldAlert,
+  LockKeyhole,
+  ShieldCheck,
+  Sparkles,
+  Terminal,
   Wallet,
   Zap,
 } from "lucide-react";
 import * as varialSdk from "@stellar/varial-sdk";
-import * as freighterApi from "@stellar/freighter-api";
 import { Transaction, authorizeEntry, xdr } from "@stellar/stellar-sdk";
 import { GATEWAY_URL, type SupportedAsset, truncateMid } from "@/lib/api";
+import { useWallet } from "@/components/WalletProvider";
+import {
+  AssetSelector,
+  Badge,
+  Dot,
+  PageHeading,
+  Panel,
+  PanelHeading,
+  ReceiptLinks,
+  SecurityNote,
+} from "@/components/console/ui";
 
 interface ChallengeInfo {
   status: number;
@@ -36,11 +52,58 @@ interface ChallengeInfo {
   };
 }
 
-type ConnectedWalletKind = "varial" | "freighter";
+interface WalletAssetHealth {
+  asset: "XLM" | "EURC" | "USDC" | "USDT0";
+  balance: string;
+  hasTrustline: boolean;
+  threshold: string;
+  lowBalance: boolean;
+}
+
+interface WalletHealthItem {
+  role: string;
+  publicKey: string;
+  existsOnChain?: boolean;
+  assets: WalletAssetHealth[];
+  warnings: string[];
+}
+
+function formatWalletAsset(
+  assets: WalletAssetHealth[] | undefined,
+  symbol: WalletAssetHealth["asset"]
+): string {
+  const entry = assets?.find((a) => a.asset === symbol);
+  const parsed = entry ? Number(entry.balance) : 0;
+  return Number.isFinite(parsed) ? parsed.toFixed(2) : "—";
+}
+
+interface WalletHealthSummary {
+  healthy: boolean;
+  alerts: string[];
+  wallets: WalletHealthItem[];
+}
+
+function formatChallengeAmount(raw: string | undefined, decimals = 7): string | null {
+  if (!raw) return null;
+  if (raw.includes(".")) return raw;
+  if (!/^\d+$/.test(raw)) return null;
+  try {
+    const val = BigInt(raw);
+    const divisor = BigInt(10 ** decimals);
+    const whole = val / divisor;
+    const frac = (val % divisor).toString().padStart(decimals, "0").replace(/0+$/, "");
+    const padded = frac.length >= 2 ? frac : frac.padEnd(2, "0");
+    return `${whole}.${padded}`;
+  } catch {
+    return null;
+  }
+}
 
 export default function PaywallPlaygroundPage() {
+  const { walletAddress, connecting, connectWallet, walletError } = useWallet();
   const [prompt, setPrompt] = useState("Summarize Protocol 30 CAP-84 and CAP-87 benefits.");
   const [selectedAsset, setSelectedAsset] = useState<SupportedAsset>("USDT0");
+  const [agentSimMode, setAgentSimMode] = useState(false);
   const [loading, setLoading] = useState(false);
   const [paying, setPaying] = useState(false);
   const [challenge, setChallenge] = useState<ChallengeInfo | null>(null);
@@ -50,11 +113,31 @@ export default function PaywallPlaygroundPage() {
     decodedReceipt: Record<string, unknown> | null;
     payload: Record<string, unknown>;
   } | null>(null);
-
-  const [walletAddress, setWalletAddress] = useState<string | null>(null);
-  const [walletKind, setWalletKind] = useState<ConnectedWalletKind | null>(null);
-  const [agentSimMode, setAgentSimMode] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [healthOpen, setHealthOpen] = useState(false);
+  const [healthReport, setHealthReport] = useState<WalletHealthSummary | null>(null);
+  const [healthError, setHealthError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${GATEWAY_URL}/api/v1/health/wallets`)
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`Wallet health check failed (${r.status})`);
+        return r.json();
+      })
+      .then((data) => {
+        if (active && data) {
+          setHealthReport(data as WalletHealthSummary);
+          setHealthError(null);
+        }
+      })
+      .catch((err) => {
+        if (active) setHealthError((err as Error).message);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function callProtectedEndpoint() {
     setLoading(true);
@@ -95,28 +178,8 @@ export default function PaywallPlaygroundPage() {
     }
   }
 
-  async function connectWallet(kind: ConnectedWalletKind) {
-    setError(null);
-    try {
-      const provider = kind === "varial" ? varialSdk : freighterApi;
-      const access = await provider.requestAccess();
-      if (access.error) {
-        throw new Error(access.error.message || `${kind} connection rejected`);
-      }
-      if (!access.address) {
-        throw new Error(
-          `${kind === "varial" ? "Varial" : "Freighter"} extension did not return an address. Is it installed and unlocked?`
-        );
-      }
-      setWalletAddress(access.address);
-      setWalletKind(kind);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }
-
   async function payWithBrowserWallet() {
-    if (!challenge || !walletAddress || !walletKind) return;
+    if (!challenge || !walletAddress) return;
     setPaying(true);
     setError(null);
     try {
@@ -143,12 +206,11 @@ export default function PaywallPlaygroundPage() {
         throw new Error("Simulated transaction has no Soroban auth entry to sign");
       }
 
-      // Use Varial for x402 Soroban auth-entry signing (or Freighter when explicitly selected).
-      const provider = walletKind === "varial" ? varialSdk : freighterApi;
+      // Use Varial for x402 Soroban auth-entry signing.
       op.auth[0] = await authorizeEntry(
         op.auth[0],
         async (preimage: xdr.HashIdPreimage) => {
-          const signed = await provider.signAuthEntry(preimage.toXDR("base64"), {
+          const signed = await varialSdk.signAuthEntry(preimage.toXDR("base64"), {
             networkPassphrase,
             address: walletAddress,
           });
@@ -238,271 +300,376 @@ export default function PaywallPlaygroundPage() {
   const selectedOption = challenge?.decoded?.accepts?.find(
     (a) => (a.assetCode || "").toUpperCase() === selectedAsset
   );
+  const displayAmount = formatChallengeAmount(selectedOption?.amount) ?? "0.10";
   const settledTxHash = settlement?.decodedReceipt
     ? String(settlement.decodedReceipt.transaction || "")
     : "";
+  const step = settlement ? 3 : paying ? 2 : challenge ? 1 : 0;
+  const totalWallets = healthReport?.wallets.length ?? 0;
+  const healthyWallets = healthReport
+    ? healthReport.wallets.filter((w) => w.warnings.length === 0).length
+    : 0;
+  const activeError = error || walletError;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight">x402 / MPP API Paywall Playground</h2>
-          <p className="text-sm text-slate-400 mt-1">
-            Inspect live <code className="text-cyan-400">HTTP 402</code> challenges and settle{" "}
-            <strong>100% on-chain</strong> on Stellar Testnet (zero off-chain fallback).
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {(["EURC", "USDT0", "USDC"] as SupportedAsset[]).map((asset) => (
-            <button
-              key={asset}
-              type="button"
-              onClick={() => setSelectedAsset(asset)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-mono font-semibold border transition-all ${
-                selectedAsset === asset
-                  ? "bg-[#7C5CFF] border-[#7C5CFF] text-white shadow-lg shadow-[#7C5CFF]/25"
-                  : "bg-[#0E131F] border-[#1F2A44] text-slate-400 hover:text-white"
-              }`}
-            >
-              {asset}
-            </button>
-          ))}
-        </div>
-      </div>
+    <>
+      <PageHeading
+        eyebrow="THE AGENT PAYMENT PLAYGROUND"
+        title="x402 / MPP API Paywall"
+        accent="Playground"
+        description="Inspect live HTTP 402 challenges and settle 100% on-chain on Stellar Testnet across EURC, USDT0, and USDC."
+      >
+        <button
+          type="button"
+          className={`health-button ${healthError || (healthReport && !healthReport.healthy) ? "unhealthy" : ""}`}
+          aria-expanded={healthOpen}
+          onClick={() => setHealthOpen((prev) => !prev)}
+        >
+          <ShieldCheck size={14} />
+          <Dot />
+          {healthError
+            ? "Gateway Waking / Offline"
+            : healthReport
+              ? `${healthyWallets}/${totalWallets} Backend Wallets ${healthReport.healthy ? "Healthy" : "Attention"}`
+              : "Checking Backend Wallets…"}
+          <ChevronDown size={12} />
+        </button>
+      </PageHeading>
 
-      <div className="card-panel p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 font-mono text-xs text-slate-400">
-            <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-              POST
-            </span>
-            <span>/api/v1/ai-inference</span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => connectWallet("varial")}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono border ${
-                walletKind === "varial"
-                  ? "border-cyan-400 bg-cyan-500/15 text-cyan-200"
-                  : "border-[#1F2A44] bg-[#07090F] hover:border-[#7C5CFF] text-slate-200"
-              }`}
-            >
-              <Wallet className="w-3.5 h-3.5 text-cyan-400" />
-              {walletKind === "varial" && walletAddress
-                ? `Varial: ${truncateMid(walletAddress, 6, 4)}`
-                : "Connect Varial (x402 Auth)"}
-            </button>
-            <button
-              type="button"
-              onClick={() => connectWallet("freighter")}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono border ${
-                walletKind === "freighter"
-                  ? "border-emerald-400 bg-emerald-500/15 text-emerald-200"
-                  : "border-[#1F2A44] bg-[#07090F] hover:border-[#7C5CFF] text-slate-200"
-              }`}
-            >
-              <Wallet className="w-3.5 h-3.5 text-emerald-400" />
-              {walletKind === "freighter" && walletAddress
-                ? `Freighter: ${truncateMid(walletAddress, 6, 4)}`
-                : "Connect Freighter"}
-            </button>
-          </div>
-        </div>
-
-        <label className="flex items-center gap-2.5 text-xs font-mono text-slate-300 bg-[#07090F] border border-[#1F2A44] rounded-lg px-3 py-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={agentSimMode}
-            onChange={(e) => setAgentSimMode(e.target.checked)}
-            className="rounded border-slate-600 accent-[#7C5CFF]"
-          />
-          <Bot className="w-3.5 h-3.5 text-[#A78BFA]" />
-          <span>
-            Agent-to-Agent Simulation Mode{" "}
-            <span className="text-slate-500">
-              (uses backend CLIENT_SECRET_KEY instead of human wallet popup)
-            </span>
-          </span>
-        </label>
-
-        <textarea
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          rows={2}
-          className="w-full rounded-lg bg-[#07090F] border border-[#1F2A44] px-3.5 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-[#7C5CFF]"
-          placeholder="Enter AI inference prompt..."
-        />
-
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={callProtectedEndpoint}
-            disabled={loading}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-sm disabled:opacity-50"
-          >
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
-            Call Protected API
-          </button>
-
-          {challenge && walletAddress && walletKind && (
-            <button
-              type="button"
-              onClick={payWithBrowserWallet}
-              disabled={paying}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm disabled:opacity-50"
-            >
-              {paying ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Wallet className="w-4 h-4" />
-              )}
-              Pay with {walletKind === "varial" ? "Varial" : "Freighter"} ({selectedAsset})
-            </button>
-          )}
-
-          {challenge && agentSimMode && (
-            <button
-              type="button"
-              onClick={payWithAgentSimulation}
-              disabled={paying}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#7C5CFF] hover:bg-[#6D4AFF] text-white font-semibold text-sm disabled:opacity-50"
-            >
-              {paying ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <ArrowRight className="w-4 h-4" />
-              )}
-              Agent Sim Sign &amp; Pay ({selectedAsset})
-            </button>
-          )}
-        </div>
-
-        {error && (
-          <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-mono">
-            {error}
-          </div>
-        )}
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="card-panel p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 text-amber-400" />
-              HTTP 402 Payment Challenge
-            </h3>
-            {challenge && (
-              <span className="badge-pill bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                HTTP {challenge.status}
-              </span>
-            )}
-          </div>
-
-          {!challenge ? (
-            <p className="text-xs text-slate-500 font-mono py-8 text-center">
-              Click &ldquo;Call Protected API&rdquo; to trigger dual-protocol x402 + MPP challenge.
-            </p>
-          ) : (
-            <div className="space-y-3 text-xs font-mono">
-              <div className="p-3 rounded-lg bg-[#07090F] border border-[#1F2A44]">
-                <div className="text-slate-500 mb-1">WWW-Authenticate (MPP Adapter)</div>
-                <div className="text-cyan-300 break-all">
-                  {challenge.wwwAuthenticateHeader || "Payment ..."}
+      {healthOpen ? (
+        <div className="inset-panel health-details">
+          {healthReport ? (
+            healthReport.wallets.map((w) => (
+              <div key={w.role} className="space-y-1">
+                <div className="flex items-center gap-2 text-foreground font-medium">
+                  <Dot />
+                  <span>{w.role}</span>
+                  <span className="mono text-muted-foreground text-[9px]">
+                    {truncateMid(w.publicKey, 6, 4)}
+                  </span>
                 </div>
+                <div className="mono text-[9px] text-muted-foreground">
+                  XLM {formatWalletAsset(w.assets, "XLM")} · EURC {formatWalletAsset(w.assets, "EURC")} · USDT0{" "}
+                  {formatWalletAsset(w.assets, "USDT0")} · USDC {formatWalletAsset(w.assets, "USDC")}
+                </div>
+                {w.warnings.length > 0 ? (
+                  <div className="text-[9px] text-destructive">{w.warnings.join(" · ")}</div>
+                ) : null}
               </div>
-              {selectedOption && (
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="p-2.5 rounded-lg bg-[#07090F] border border-[#1F2A44]">
-                    <div className="text-slate-500 text-[10px]">Selected Asset</div>
-                    <div className="text-white font-semibold mt-0.5">{selectedAsset} (0.10)</div>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-[#07090F] border border-[#1F2A44]">
-                    <div className="text-slate-500 text-[10px]">Network / TTL</div>
-                    <div className="text-emerald-400 mt-0.5">
-                      {selectedOption.network} · {selectedOption.extra?.ledgerTtl ?? 12} ledgers
-                    </div>
-                  </div>
-                  <div className="col-span-2 p-2.5 rounded-lg bg-[#07090F] border border-[#1F2A44]">
-                    <div className="text-slate-500 text-[10px]">Destination (CAP-84 W... Muxed)</div>
-                    <div className="text-[#A78BFA] mt-0.5 break-all">{selectedOption.payTo}</div>
-                  </div>
+            ))
+          ) : (
+            <div className="text-destructive text-[10px]">
+              {healthError || "Gateway wallet health is still loading (Render free tier cold starts may take ~30s)."}
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      <div className="split-workspace">
+        <Panel>
+          <PanelHeading
+            icon={<Terminal />}
+            title="Request builder"
+            detail="Compose your next paid inference"
+          >
+            <Badge tone="violet">x402 · MPP</Badge>
+          </PanelHeading>
+          <div className="panel-body">
+            <div className="field-group">
+              <label className="field-label" htmlFor="prompt">
+                Inference prompt<span className="mono">POST /api/v1/ai-inference</span>
+              </label>
+              <textarea
+                id="prompt"
+                className="text-field"
+                rows={4}
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                placeholder="Enter AI inference prompt..."
+              />
+              <p className="helper">
+                Tell your agent what to think about. Settlement executes on-chain with zero
+                off-chain fallback.
+              </p>
+            </div>
+
+            <div className="field-group">
+              <div className="field-label">
+                Payment asset<span>Multi-stablecoin</span>
+              </div>
+              <AssetSelector value={selectedAsset} onChange={setSelectedAsset} />
+              <div className="price-line">
+                <span>
+                  {selectedOption ? "Quoted per request (HTTP 402)" : "Price per request"}
+                </span>
+                <strong className="mono">
+                  {displayAmount} {selectedAsset}{" "}
+                  <span className="text-muted-foreground">/ call</span>
+                </strong>
+              </div>
+            </div>
+
+            <div className="field-group">
+              <div className="field-label">
+                Execution mode<span>Browser wallet vs backend agent</span>
+              </div>
+              <div className="mode-toggle">
+                <button
+                  type="button"
+                  className={!agentSimMode ? "selected" : ""}
+                  aria-pressed={!agentSimMode}
+                  onClick={() => setAgentSimMode(false)}
+                >
+                  <Wallet size={13} />
+                  Real Wallet Sign
+                </button>
+                <button
+                  type="button"
+                  className={agentSimMode ? "selected" : ""}
+                  aria-pressed={agentSimMode}
+                  onClick={() => setAgentSimMode(true)}
+                >
+                  <Bot size={14} />
+                  Agent-to-Agent
+                </button>
+              </div>
+              {!agentSimMode ? (
+                <div className="flex flex-wrap gap-2 mt-3">
+                  <button
+                    type="button"
+                    onClick={() => void connectWallet()}
+                    disabled={connecting}
+                    className={`button small ${walletAddress ? "primary" : "secondary"} flex-1`}
+                  >
+                    {connecting ? (
+                      <Loader2 size={13} className="spinner" />
+                    ) : (
+                      <Wallet size={13} />
+                    )}
+                    {walletAddress
+                      ? `Varial: ${truncateMid(walletAddress, 6, 4)}`
+                      : "Connect Varial (x402 Auth)"}
+                  </button>
                 </div>
-              )}
-              <div className="p-3 rounded-lg bg-[#07090F] border border-[#1F2A44] max-h-52 overflow-auto">
-                <div className="text-slate-500 mb-1">Decoded PAYMENT-REQUIRED (x402 v2)</div>
-                <pre className="text-[11px] text-slate-300 whitespace-pre-wrap">
+              ) : null}
+              <p className="helper">
+                {agentSimMode
+                  ? "Agent-to-Agent Simulation Mode enabled: uses backend CLIENT_SECRET_KEY instead of a browser wallet popup."
+                  : "Authorize x402 Soroban auth entries with Varial on Stellar Testnet."}
+              </p>
+            </div>
+
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                className="button primary full"
+                onClick={() => void callProtectedEndpoint()}
+                disabled={loading}
+              >
+                {loading ? <Loader2 className="spinner" size={15} /> : <Zap size={15} />}
+                Call Protected API
+                {!loading ? <ArrowRight size={15} /> : null}
+              </button>
+
+              {challenge && walletAddress ? (
+                <button
+                  type="button"
+                  className="button secondary full"
+                  onClick={() => void payWithBrowserWallet()}
+                  disabled={paying}
+                >
+                  {paying ? <Loader2 className="spinner" size={14} /> : <Wallet size={14} />}
+                  Pay with Varial ({selectedAsset})
+                </button>
+              ) : null}
+
+              {challenge && agentSimMode ? (
+                <button
+                  type="button"
+                  className="button secondary full"
+                  onClick={() => void payWithAgentSimulation()}
+                  disabled={paying}
+                >
+                  {paying ? <Loader2 className="spinner" size={14} /> : <Bot size={14} />}
+                  Agent Sim Sign &amp; Pay ({selectedAsset})
+                </button>
+              ) : null}
+            </div>
+
+            {activeError ? <p className="notice error">{activeError}</p> : null}
+            <SecurityNote />
+          </div>
+        </Panel>
+
+        <Panel>
+          <PanelHeading
+            icon={<Code2 />}
+            title="Protocol flow & response"
+            detail="Follow your request, from challenge to completion"
+          >
+            <Badge tone={step === 3 ? "mint" : challenge ? "pearl" : "muted"}>
+              <Dot />
+              {step === 3 ? "Complete" : paying ? "Settling" : challenge ? "HTTP 402" : "Ready"}
+            </Badge>
+          </PanelHeading>
+          <div className="panel-body">
+            <div className="flow-steps" aria-label="Payment progress">
+              {["HTTP 402 Challenge", "On-Chain Settlement", "200 OK Response"].map((label, i) => (
+                <div key={label} className="contents">
+                  <div className={`flow-step ${step > i ? "done" : ""}`}>
+                    <span className="flow-number">{step > i ? <Check size={12} /> : i + 1}</span>
+                    <span>{label}</span>
+                  </div>
+                  {i < 2 ? <span className="flow-line" /> : null}
+                </div>
+              ))}
+            </div>
+
+            <details className="http-block" open>
+              <summary>
+                <span className="flex items-center gap-2">
+                  <Terminal size={12} />
+                  HTTP headers{" "}
+                  <Badge tone={challenge ? "pearl" : "muted"}>
+                    {challenge ? `HTTP ${challenge.status}` : "Awaiting call"}
+                  </Badge>
+                </span>
+                <ChevronDown size={12} />
+              </summary>
+              {!challenge ? (
+                <pre>
+                  Click &ldquo;Call Protected API&rdquo; to inspect the live dual-protocol{" "}
+                  <span className="code-key">PAYMENT-REQUIRED</span> and{" "}
+                  <span className="code-key">WWW-Authenticate: Payment</span> headers from the
+                  gateway.
+                </pre>
+              ) : (
+                <pre>
+                  <span className="code-key">HTTP/1.1</span>{" "}
+                  <span className="code-value">{challenge.status} Payment Required</span>
+                  {"\n"}
+                  <span className="code-key">WWW-Authenticate (MPP Adapter):</span>{" "}
+                  <span className="code-value">
+                    {challenge.wwwAuthenticateHeader || "Payment ..."}
+                  </span>
+                  {selectedOption ? (
+                    <>
+                      {"\n"}
+                      <span className="code-key">Selected Asset:</span> {selectedAsset} (
+                      {displayAmount}) · {selectedOption.network} ·{" "}
+                      {selectedOption.extra?.ledgerTtl ?? 12} ledgers
+                      {"\n"}
+                      <span className="code-key">Destination (W... Muxed):</span>{" "}
+                      <span className="code-value">{selectedOption.payTo}</span>
+                    </>
+                  ) : null}
+                  {"\n\n"}
+                  <span className="code-key">Decoded PAYMENT-REQUIRED (x402 v2):</span>
+                  {"\n"}
                   {JSON.stringify(challenge.decoded, null, 2)}
                 </pre>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="card-panel p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold flex items-center gap-2">
-              {settlement ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-              ) : (
-                <Code2 className="w-4 h-4 text-slate-400" />
               )}
-              Settlement &amp; Unlocked Response
-            </h3>
-            {settlement && (
-              <span className="badge-pill bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                HTTP {settlement.status} OK
-              </span>
-            )}
-          </div>
+            </details>
 
-          {!settlement ? (
-            <p className="text-xs text-slate-500 font-mono py-8 text-center">
-              {paying
-                ? "Submitting on-chain transaction & waiting for Stellar Testnet finality (~5s)..."
-                : "Connect Varial/Freighter (or enable Agent-to-Agent Simulation Mode) to settle on-chain."}
-            </p>
-          ) : (
-            <div className="space-y-3 text-xs font-mono">
-              {settlement.decodedReceipt && (
-                <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 space-y-1">
-                  <div className="text-emerald-300 font-semibold">
-                    PAYMENT-RESPONSE On-Chain Receipt
-                  </div>
-                  <div className="text-slate-200 break-all">
-                    txHash:{" "}
-                    {settledTxHash ? (
-                      <a
-                        href={`https://stellar.expert/explorer/testnet/tx/${settledTxHash}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-cyan-300 underline hover:text-white"
-                      >
-                        {truncateMid(settledTxHash, 12, 10)}
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    ) : (
-                      "—"
-                    )}
-                  </div>
-                  <div className="text-slate-300">
-                    asset: {String(settlement.decodedReceipt.asset || selectedAsset)} · network:{" "}
-                    {String(settlement.decodedReceipt.network || "stellar:testnet")} · mode:{" "}
-                    {String(settlement.decodedReceipt.mode || "stellar-testnet")}
-                  </div>
+            <div className="response-title">
+              <span className="flex items-center gap-2">
+                <Sparkles size={13} />
+                Inference response
+              </span>
+              {settlement ? (
+                <Badge tone="mint">HTTP {settlement.status} OK</Badge>
+              ) : (
+                <span className="text-muted-foreground">Awaiting settlement</span>
+              )}
+            </div>
+
+            <div className="response-area" aria-live="polite">
+              {settlement ? (
+                <div className="space-y-3">
+                  {settlement.decodedReceipt ? (
+                    <div className="inset-panel text-[10px] mono space-y-1">
+                      <div className="text-foreground font-semibold">
+                        PAYMENT-RESPONSE On-Chain Receipt
+                      </div>
+                      <div className="text-muted-foreground">
+                        asset: {String(settlement.decodedReceipt.asset || selectedAsset)} · network:{" "}
+                        {String(settlement.decodedReceipt.network || "stellar:testnet")} · mode:{" "}
+                        {String(settlement.decodedReceipt.mode || "stellar-testnet")}
+                      </div>
+                    </div>
+                  ) : null}
+                  <pre className="response-copy">{JSON.stringify(settlement.payload, null, 2)}</pre>
+                </div>
+              ) : (
+                <div className="empty-response">
+                  {paying ? <Loader2 className="spinner" size={28} /> : <Bot size={30} />}
+                  <h3>
+                    {paying
+                      ? "Settling on Stellar Testnet…"
+                      : "Your next paid request starts here."}
+                  </h3>
+                  <p>
+                    {paying
+                      ? "Submitting on-chain transaction and awaiting ledger finality (~5s)."
+                      : "Connect Varial or enable Agent-to-Agent mode to settle after triggering HTTP 402."}
+                  </p>
                 </div>
               )}
-              <div className="p-3 rounded-lg bg-[#07090F] border border-[#1F2A44] max-h-64 overflow-auto">
-                <div className="text-slate-500 mb-1">Unlocked AI Inference Payload</div>
-                <pre className="text-[11px] text-emerald-200 whitespace-pre-wrap">
-                  {JSON.stringify(settlement.payload, null, 2)}
-                </pre>
-              </div>
             </div>
-          )}
+
+            <div className="response-meta">
+              <span className="mono">
+                {settledTxHash
+                  ? `tx ${truncateMid(settledTxHash, 10, 6)}`
+                  : "x402 / stellar:testnet / inference"}
+              </span>
+              {settledTxHash ? (
+                <ReceiptLinks txHash={settledTxHash} />
+              ) : (
+                <span className="flex items-center gap-1">
+                  <LockKeyhole size={11} /> 100% on-chain verification
+                </span>
+              )}
+            </div>
+          </div>
+        </Panel>
+      </div>
+
+      <div className="feature-row">
+        <div className="feature-card">
+          <Globe />
+          <div>
+            <h3>Any agent. Any stablecoin.</h3>
+            <p>
+              Native EURC, USDC &amp; Testnet USDT0 settlement routed to CAP-84 muxed vault
+              addresses.
+            </p>
+          </div>
+        </div>
+        <div className="feature-card">
+          <ShieldCheck />
+          <div>
+            <h3>Ready for the quantum era.</h3>
+            <p>
+              ML-DSA-65 authorization powered by Stellar Protocol 30 CAP-87 host primitives.
+            </p>
+          </div>
+        </div>
+        <div className="feature-card">
+          <Cpu />
+          <div>
+            <h3>HTTP-native. Agent-first.</h3>
+            <p>
+              No subscriptions. No API keys. Just a request, a signed auth entry, and finality.
+            </p>
+          </div>
         </div>
       </div>
-    </div>
+
+      <p className="under-note">
+        Powered by <span>Stellar Protocol 30</span> <span className="separator">·</span> Built on
+        the x402 payment standard <ArrowUpRight size={10} className="inline" />
+      </p>
+    </>
   );
 }

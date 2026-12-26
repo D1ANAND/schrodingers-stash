@@ -37,27 +37,24 @@ export function WalletHealthBanner() {
   }
 
   return (
-    <div
-      role="alert"
-      className="mb-6 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs font-mono text-amber-200 space-y-2"
-    >
-      <div className="flex items-center gap-2 font-semibold text-amber-300">
+    <div role="alert" className="wallet-banner space-y-2">
+      <div className="flex items-center gap-2 font-medium text-pearl">
         <AlertTriangle className="w-4 h-4 shrink-0" />
         <span>Testnet Wallet Health Warning ({report.alerts.length})</span>
       </div>
-      <ul className="list-disc pl-5 space-y-1">
+      <ul className="list-disc pl-5 space-y-1 mono text-[10px] text-foreground">
         {report.alerts.map((alert, i) => (
           <li key={i} className="break-all">
             {alert}
           </li>
         ))}
       </ul>
-      <div className="flex flex-wrap gap-4 pt-1 text-[11px] text-amber-300">
+      <div className="flex flex-wrap gap-4 pt-1 text-[10px] text-foreground font-semibold">
         <a
           href="https://faucet.circle.com/"
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-1 underline hover:text-white"
+          className="inline-flex items-center gap-1 underline hover:opacity-80"
         >
           Circle Testnet Faucet <ExternalLink className="w-3 h-3" />
         </a>
@@ -65,7 +62,7 @@ export function WalletHealthBanner() {
           href="https://lab.stellar.org/"
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-1 underline hover:text-white"
+          className="inline-flex items-center gap-1 underline hover:opacity-80"
         >
           Stellar Lab <ExternalLink className="w-3 h-3" />
         </a>

@@ -389,6 +389,22 @@ function unwrapEd25519Bytes(maybeBytes: unknown): Uint8Array | null {
   return null;
 }
 
+function unwrapXdrString(val: unknown): string | null {
+  if (val === undefined || val === null) return null;
+  let str: string | null = null;
+  if (typeof val === "string") {
+    str = val;
+  } else if (val instanceof Uint8Array || Buffer.isBuffer(val)) {
+    str = Buffer.from(val).toString("utf8");
+  } else if (typeof val === "object" && "value" in (val as Record<string, unknown>)) {
+    return unwrapXdrString((val as { value: unknown }).value);
+  }
+  if (str === null) return null;
+  // PostgreSQL jsonb/text rejects NUL (\u0000) bytes.
+  const cleaned = str.replace(/\u0000/g, "").trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
 /**
  * Inspect a base64 TransactionEnvelope XDR (stellar-sdk v17.5+ object layout)
  * to extract the fee-payer (including fee-bump outer sourceAccount), memo text,
@@ -423,10 +439,7 @@ export function inspectTransactionEnvelope(envelopeXdr: string): {
 
     let memoText: string | null = null;
     if (tx.memo?.type === "memoText" && tx.memo.text !== undefined) {
-      memoText =
-        typeof tx.memo.text === "string"
-          ? tx.memo.text
-          : Buffer.from(tx.memo.text).toString("utf8");
+      memoText = unwrapXdrString(tx.memo.text);
     }
 
     let opFunctionName: string | null = null;
@@ -438,10 +451,7 @@ export function inspectTransactionEnvelope(envelopeXdr: string): {
         if (hf?.type === "hostFunctionTypeInvokeContract") {
           const invoke = hf.invokeContract;
           if (invoke?.functionName !== undefined) {
-            opFunctionName =
-              typeof invoke.functionName === "string"
-                ? invoke.functionName
-                : Buffer.from(invoke.functionName).toString("utf8");
+            opFunctionName = unwrapXdrString(invoke.functionName);
           }
           for (const arg of invoke?.args ?? []) {
             if (arg?.type === "scvAddress" && arg.address?.type === "scAddressTypeMuxedContract") {

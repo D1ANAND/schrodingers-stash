@@ -22,9 +22,16 @@ assert_port_free() {
   local port="$1"
   node -e "
     const net = require('net');
-    const s = net.createServer();
-    s.once('error', () => { console.error('FAIL: Port $port is already in use.'); process.exit(1); });
-    s.listen($port, '127.0.0.1', () => s.close(() => process.exit(0)));
+    const c = net.createConnection({ port: $port, host: '127.0.0.1' });
+    c.setTimeout(500);
+    c.once('connect', () => { c.destroy(); console.error('FAIL: Port $port is already in use.'); process.exit(1); });
+    const tryBind = () => {
+      const s = net.createServer();
+      s.once('error', () => { console.error('FAIL: Port $port is already in use.'); process.exit(1); });
+      s.listen($port, '0.0.0.0', () => s.close(() => process.exit(0)));
+    };
+    c.once('error', tryBind);
+    c.once('timeout', () => { c.destroy(); tryBind(); });
   "
 }
 
@@ -69,7 +76,11 @@ echo "==> [verify-all] 1/5 Supabase DB & Zero-Mock Sanity Checks..."
       const fake = await p.query("SELECT COUNT(*)::int AS cnt FROM indexed_transactions WHERE raw_metadata->>'\''source'\'' IN ('\''testnet-activity-seed'\'','\''mpp-sample-seed'\'','\''vaultmux-seed'\'')");
       if (fake.rows[0].cnt !== 0) throw new Error("Found " + fake.rows[0].cnt + " seeded fake rows in DB!");
       const agents = await p.query("SELECT COUNT(*)::int AS cnt FROM agents");
-      console.log("PASS: Supabase tables verified; agents=" + agents.rows[0].cnt + "; seeded_fake_rows=0");
+      const facs = await p.query("SELECT address FROM known_facilitators");
+      const oz = "GCNJB6V5YIODDSSCWXZ2VOKMRPRVZ2V723RRQS6STXE6NWTGVOJY35CN";
+      if (facs.rows.length < 5) throw new Error("Expected >= 5 known_facilitators, got " + facs.rows.length);
+      if (!facs.rows.some(r => r.address === oz)) throw new Error("Missing OpenZeppelin Channels Testnet facilitator");
+      console.log("PASS: Supabase tables verified; agents=" + agents.rows[0].cnt + "; facilitators=" + facs.rows.length + "; seeded_fake_rows=0");
       await p.end();
     })().catch(e => { console.error("FAIL:", e.message); process.exit(1); });
   '

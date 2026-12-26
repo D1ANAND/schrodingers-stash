@@ -45,7 +45,7 @@ export async function upsertTransaction(tx: IndexedTransaction): Promise<boolean
       tx.fee_payer,
       tx.batch_id,
       tx.mldsa_verified,
-      JSON.stringify(tx.raw_metadata ?? {}),
+      JSON.stringify(tx.raw_metadata ?? {}).replace(/\\u0000/g, ""),
     ]
   );
   return (result.rowCount ?? 0) > 0;

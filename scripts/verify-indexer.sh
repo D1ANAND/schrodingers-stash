@@ -8,9 +8,16 @@ assert_port_free() {
   local port="$1"
   node -e "
     const net = require('net');
-    const s = net.createServer();
-    s.once('error', () => { console.error('FAIL: Port $port is already in use.'); process.exit(1); });
-    s.listen($port, '127.0.0.1', () => s.close(() => process.exit(0)));
+    const c = net.createConnection({ port: $port, host: '127.0.0.1' });
+    c.setTimeout(500);
+    c.once('connect', () => { c.destroy(); console.error('FAIL: Port $port is already in use.'); process.exit(1); });
+    const tryBind = () => {
+      const s = net.createServer();
+      s.once('error', () => { console.error('FAIL: Port $port is already in use.'); process.exit(1); });
+      s.listen($port, '0.0.0.0', () => s.close(() => process.exit(0)));
+    };
+    c.once('error', tryBind);
+    c.once('timeout', () => { c.destroy(); tryBind(); });
   "
 }
 
@@ -68,7 +75,19 @@ echo "$STATS_JSON" | node -e "
   if (vm < 1) { console.error('FAIL: expected VaultMux >= 1, got', vm); process.exit(1); }
   console.log('PASS: /v1/stats total=' + total + ' x402=' + (d.byProtocol.x402?.count||0) + ' MPP=' + (d.byProtocol.MPP?.count||0) + ' VaultMux=' + vm);
 "
-echo "$FAC_JSON" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); if (!Array.isArray(d.facilitators) || d.facilitators.length < 2) process.exit(1); console.log('PASS: /v1/facilitators count=' + d.facilitators.length);"
+echo "$FAC_JSON" | node -e "
+  const d = JSON.parse(require('fs').readFileSync(0,'utf8'));
+  const oz = 'GCNJB6V5YIODDSSCWXZ2VOKMRPRVZ2V723RRQS6STXE6NWTGVOJY35CN';
+  if (!Array.isArray(d.facilitators) || d.facilitators.length < 5) {
+    console.error('FAIL: expected >= 5 registered facilitators, got', d.facilitators?.length);
+    process.exit(1);
+  }
+  if (!d.facilitators.some((f) => f.address === oz)) {
+    console.error('FAIL: missing OpenZeppelin Channels Testnet facilitator:', oz);
+    process.exit(1);
+  }
+  console.log('PASS: /v1/facilitators count=' + d.facilitators.length + ' (includes OpenZeppelin Channels Testnet)');
+"
 
 echo "==> [verify-indexer] Testing real WebSocket handshake at ws://127.0.0.1:3002/ws"
 node --input-type=module -e "

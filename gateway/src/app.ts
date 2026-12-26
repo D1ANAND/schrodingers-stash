@@ -21,6 +21,7 @@ import {
   verifyAndSettlePayment,
 } from "./services/x402.js";
 import { executeMldsaBatchOnChain, simulateTwoPassMldsaBatch } from "./services/payouts.js";
+import { maybeDripTestnetUsdt0 } from "./services/faucet.js";
 import type { SupportedAsset } from "./types.js";
 
 const inferSchema = z.object({
@@ -30,6 +31,10 @@ const inferSchema = z.object({
 
 const agentSchema = z.object({
   alias: z.string().min(2).max(64),
+});
+
+const faucetSchema = z.object({
+  address: z.string().min(10),
 });
 
 const payoutSchema = z.object({
@@ -126,6 +131,21 @@ export function createApp() {
         error: (err as Error).message,
         x402Version: 2,
       });
+    }
+  });
+
+  // Testnet-only auto-faucet: mints 10 USDT0 if the connected wallet holds < 0.1 USDT0.
+  app.post("/api/v1/faucet/usdt0", async (req: Request, res: Response) => {
+    const parsed = faucetSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: "Valid Stellar G... address is required" });
+      return;
+    }
+    try {
+      const result = await maybeDripTestnetUsdt0(parsed.data.address.trim());
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
     }
   });
 

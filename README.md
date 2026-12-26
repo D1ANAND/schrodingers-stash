@@ -38,7 +38,8 @@ vaultmux/
 ## On-Chain Guarantees
 - **100% On-Chain Settlement:** Every `EURC`, `USDC`, and `USDT0` payment settles directly on **Stellar Testnet (Protocol 30)** via `@x402/stellar` and native Soroban contracts.
 - **Real-Time Wallet Monitoring:** `GET /api/v1/health/wallets` (plus startup logs and a top dashboard alert banner) tracks live `XLM`, `EURC`, `USDC`, and `USDT0` balances and trustlines across `CLIENT_PUBLIC_KEY`, `FACILITATOR_PUBLIC_KEY`, and `DEPLOYER_PUBLIC_KEY`.
-- **Explicit Signing Separation:** Human-initiated payments use browser wallet pop-ups (**Varial** via `@stellar/varial-sdk` for Soroban `signAuthEntry`, alongside **Freighter** support), while autonomous backend execution is gated behind an explicit **Agent-to-Agent Simulation Mode** toggle.
+- **Explicit Signing Separation:** Human-initiated payments use **Varial** (`@stellar/varial-sdk`) for Soroban `signAuthEntry` browser pop-ups, while autonomous backend execution is gated behind an explicit **Agent-to-Agent Simulation Mode** toggle.
+- **Auto-Drip Testnet `USDT0` Faucet:** Connecting a Varial wallet with `< 0.1 USDT0` automatically mints `10.0000000` Testnet `USDT0` via `POST /api/v1/faucet/usdt0` (`stellar:testnet` only).
 - **Live On-Chain Indexing:** The explorer indexes strictly live Stellar Testnet ledger events across **x402**, **MPP**, and **VaultMux**, showing real-time counts and honest empty states when traffic for a protocol is zero.
 - **Verified Facilitator Registry:** `GET /v1/facilitators` tracks verified Stellar Testnet facilitators, including `x402.org` (Coinbase), **OpenZeppelin Channels Testnet** (`GCNJB6V5YIODDSSCWXZ2VOKMRPRVZ2V723RRQS6STXE6NWTGVOJY35CN`), and our own VaultMux facilitator.
 - 
@@ -73,8 +74,112 @@ Runs Supabase DB, Soroban contract tests + WASM build, gateway Vitest + wallet h
 - **`USDT0` on Testnet** is a custom SEP-41 contract (`CDU4OV5JPMHLH2EX6GRYBKZAI24H6Y4PYDKMQQTZZIWK7UAW423MH5C7`) because no official Testnet USDT0 faucet exists; swap `USDT0_CONTRACT_ID` in `.env` for Mainnet.
 - **Facilitator registry:** Includes verified `x402.org` (Coinbase) signers, **OpenZeppelin Channels Testnet** (`GCNJB6V5YIODDSSCWXZ2VOKMRPRVZ2V723RRQS6STXE6NWTGVOJY35CN`), and our own VaultMux facilitator. Rail402 (DNS failed) and Vellar (`503`) are not yet auto-registered.
 - **Zero live MPP traffic** currently exists on Stellar Testnet; `/explorer` honestly displays an empty state for `MPP`.
-- **`@stellar/freighter-api` deprecation warning** appears during build because both `@stellar/varial-sdk` (primary for x402 auth-entry signing) and Freighter remain wired.
 - **Render** sleeps idle web services after 15 minutes (~30–60s cold start on wake).
+
+## Builder Integration Guide
+
+Other Stellar developers can plug directly into Schrödinger's Stash via HTTP, WebSocket/SSE, or Soroban contract calls.
+
+### 1. Protect Your API with HTTP 402 (`x402` + `MPP`)
+Call `POST /api/v1/ai-inference` without a payment header to receive a dual-protocol `HTTP 402` challenge (`PAYMENT-REQUIRED` for `@x402/stellar` v2 and `WWW-Authenticate: Payment` for MPP):
+
+```bash
+# Step 1: Request protected resource -> HTTP 402 challenge
+curl -i -X POST http://localhost:3001/api/v1/ai-inference \
+  -H "Content-Type: application/json" \
+  -d '{"prompt":"Summarize Protocol 30 CAP-87"}'
+
+# Step 2: Retry with base64-encoded PAYMENT-SIGNATURE (signed Soroban auth-entry tx XDR)
+curl -i -X POST http://localhost:3001/api/v1/ai-inference \
+  -H "Content-Type: application/json" \
+  -H "PAYMENT-SIGNATURE: <BASE64_X402_ENVELOPE>" \
+  -d '{"prompt":"Summarize Protocol 30 CAP-87"}'
+```
+
+To prepare an unsigned transaction for a browser wallet (e.g., `@stellar/varial-sdk`):
+```ts
+const prep = await fetch("http://localhost:3001/api/v1/playground/prepare-tx", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ asset: "USDT0", payer: varialAddress }),
+}).then((r) => r.json());
+// Sign op.auth[0] using varialSdk.signAuthEntry(), wrap in x402 envelope, submit in PAYMENT-SIGNATURE.
+```
+
+### 2. Provision Per-Tenant CAP-84 `W...` Deposit Addresses
+Assigns a unique `uint64 sub_id` in Supabase Postgres and derives a valid SEP-23 / CAP-84 muxed contract address (`W...`) bound to `vault_mux`:
+
+```bash
+# Create a new tenant/agent
+curl -X POST http://localhost:3001/api/v1/agents \
+  -H "Content-Type: application/json" \
+  -d '{"alias":"my-ai-agent"}'
+
+# List all registered agents + live on-chain virtual balances
+curl http://localhost:3001/api/v1/agents
+```
+
+### 3. Deposit & Query the Omnibus Vault (`vault_mux`)
+Simple token transfers do **not** update `virtual_balances` — call `deposit_muxed` so `vault_mux` records the tenant's accounting entry and enforces solvency:
+
+```bash
+# Deposit 10.0000000 USDT0 (100000000 stroops, 7 decimals) into an agent's W... address
+stellar contract invoke \
+  --id CDYA7674ZFUVOA3TAOJTBK5A3QHILLTM2UDPWKGEA75KIMA25KR2DNBA \
+  --network testnet \
+  -- deposit_muxed \
+  --from <SENDER_G_ADDR> \
+  --to <AGENT_W_ADDRESS> \
+  --asset CDU4OV5JPMHLH2EX6GRYBKZAI24H6Y4PYDKMQQTZZIWK7UAW423MH5C7 \
+  --amount 100000000
+
+# Read pooled balances, liabilities, contract IDs, and live batch nonce
+curl http://localhost:3001/api/v1/vault/summary
+```
+
+### 4. Execute Post-Quantum ML-DSA-65 Batch Payouts (`pq_controller`)
+Always run **two-pass simulation** before submitting so Soroban allocates CPU/memory budget for native CAP-87 `ml_dsa_65_verify` (1,952 B pubkey + 3,309 B signature):
+
+```bash
+# Pass 1 & Pass 2 live Soroban RPC simulation (free, no on-chain spend)
+curl -X POST http://localhost:3001/api/v1/payouts/simulate \
+  -H "Content-Type: application/json" \
+  -d '{"payouts":[{"recipient":"<G_OR_C_ADDR>","asset":"USDT0","amount":"0.50","subId":"1001"}]}'
+
+# Live on-chain execution (submits via DEPLOYER_SECRET_KEY fee-payer, up to 10 recipients)
+curl -X POST http://localhost:3001/api/v1/payouts/execute \
+  -H "Content-Type: application/json" \
+  -d '{"payouts":[{"recipient":"<G_OR_C_ADDR>","asset":"USDT0","amount":"0.50","subId":"1001"}]}'
+```
+
+### 5. Subscribe to the Chain-Wide x402 / MPP Indexer
+```bash
+# Filtered historical events
+curl "http://localhost:3002/v1/transactions?protocol=x402&asset=USDT0&limit=50"
+
+# Protocol volumes, ML-DSA verified count, latest ledger
+curl http://localhost:3002/v1/stats
+
+# Registered x402 / VaultMux facilitators
+curl http://localhost:3002/v1/facilitators
+
+# Per-agent activity history
+curl http://localhost:3002/v1/agents/1001
+
+# Real-time Server-Sent Events stream (or WebSocket at ws://localhost:3002/ws)
+curl -N http://localhost:3002/v1/stream
+```
+
+### 6. Testnet `USDT0` Auto-Faucet & Backend Wallet Health
+```bash
+# Mints 10 Testnet USDT0 if the wallet holds < 0.1 USDT0 (stellar:testnet only, 60s cooldown)
+curl -X POST http://localhost:3001/api/v1/faucet/usdt0 \
+  -H "Content-Type: application/json" \
+  -d '{"address":"<USER_VARIAL_G_ADDR>"}'
+
+# Inspect backend CLIENT, FACILITATOR, and DEPLOYER XLM/EURC/USDC/USDT0 health
+curl http://localhost:3001/api/v1/health/wallets
+```
 
 ## Modules & Endpoints
 

@@ -11,7 +11,6 @@
   },
   "dependencies": {
     "@noble/post-quantum": "^0.8.1",
-    "@stellar/freighter-api": "^6.0.2",
     "@stellar/stellar-sdk": "^17.5.0",
     "@stellar/varial-sdk": "^7.0.0",
     "lucide-react": "^0.475.0",

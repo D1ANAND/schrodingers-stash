@@ -1,74 +1,217 @@
 "use client";
 
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ShieldCheck, Zap, Layers, Globe, Lock } from "lucide-react";
+import {
+  ArrowUpRight,
+  Box,
+  ChevronDown,
+  Code2,
+  Layers,
+  Loader2,
+  LogOut,
+  Radio,
+  ShieldCheck,
+  Wallet,
+} from "lucide-react";
+import { INDEXER_URL, truncateMid } from "@/lib/api";
 import { WalletHealthBanner } from "./WalletHealthBanner";
+import { useWallet } from "./WalletProvider";
+import { BrandMark, CopyButton, Dot, Modal } from "./console/ui";
 
-const NAV_ITEMS = [
-  { href: "/", label: "Paywall Playground", sub: "x402 / MPP", icon: Zap },
-  { href: "/vault", label: "Muxed Vault", sub: "CAP-84 W...", icon: Layers },
-  { href: "/payouts", label: "Batch Payouts", sub: "ML-DSA-65", icon: Lock },
-  { href: "/explorer", label: "Chain Explorer", sub: "Live Indexer", icon: Globe },
-];
+const NAVIGATION = [
+  { path: "/", name: "Playground", icon: Code2 },
+  { path: "/explorer", name: "Explorer", icon: Radio },
+  { path: "/vault", name: "Omnibus Vault", icon: Layers },
+  { path: "/payouts", name: "PQ Payouts", icon: ShieldCheck },
+] as const;
 
-export function NavShell({ children }: { children: React.ReactNode }) {
+export function NavShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const {
+    walletAddress,
+    connecting,
+    walletError,
+    faucetNotice,
+    modalOpen,
+    setModalOpen,
+    connectWallet,
+    disconnectWallet,
+    clearWalletError,
+    clearFaucetNotice,
+  } = useWallet();
+  const [latestLedger, setLatestLedger] = useState<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${INDEXER_URL}/v1/stats`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data && typeof data.latestLedger === "number" && data.latestLedger > 0) {
+          setLatestLedger(data.latestLedger);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
-    <div className="min-h-screen bg-[#07090F] text-slate-100 flex">
-      <aside className="w-64 shrink-0 border-r border-[#1F2A44] bg-[#0B0F1A] flex flex-col">
-        <div className="p-5 border-b border-[#1F2A44]">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-[#7C5CFF] to-[#22D3EE] flex items-center justify-center shadow-lg shadow-[#7C5CFF]/25">
-              <ShieldCheck className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <h1 className="text-base font-bold tracking-tight text-white">Schrodinger&apos;s Stash</h1>
-              <p className="text-[11px] font-mono text-cyan-400">Protocol 30 · Bell</p>
-            </div>
-          </div>
-        </div>
+    <div className="app-shell">
+      <header className="floating-header">
+        <Link className="brand" href="/">
+          <BrandMark />
+          <span>
+            Schrödinger&apos;s <strong>Stash</strong>
+            <small>PAYMENTS, IN SUPERPOSITION.</small>
+          </span>
+        </Link>
 
-        <nav className="flex-1 p-3 space-y-1">
-          {NAV_ITEMS.map(({ href, label, sub, icon: Icon }) => {
-            const active = pathname === href;
-            return (
-              <Link
-                key={href}
-                href={href}
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
-                  active
-                    ? "bg-[#7C5CFF]/15 text-white border border-[#7C5CFF]/40"
-                    : "text-slate-400 hover:text-white hover:bg-[#12192A] border border-transparent"
-                }`}
-              >
-                <Icon className={`w-4 h-4 ${active ? "text-[#7C5CFF]" : "text-slate-500"}`} />
-                <div className="min-w-0">
-                  <div className="font-medium leading-tight truncate">{label}</div>
-                  <div className="text-[10px] font-mono text-slate-500">{sub}</div>
-                </div>
-              </Link>
-            );
-          })}
+        <nav aria-label="Main navigation">
+          {NAVIGATION.map(({ path, name, icon: Icon }) => (
+            <Link
+              key={path}
+              href={path}
+              className={pathname === path ? "nav-link active" : "nav-link"}
+            >
+              <Icon size={14} />
+              {name}
+            </Link>
+          ))}
         </nav>
 
-        <div className="p-4 border-t border-[#1F2A44] space-y-2 text-[11px] font-mono">
-          <div className="flex items-center gap-2 text-emerald-400">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            Stellar Testnet
-          </div>
-          <div className="text-slate-500 truncate">CAP-84 · CAP-87 · CAP-88</div>
-          <div className="text-slate-500 truncate">No chargebacks / final</div>
-        </div>
-      </aside>
+        <button
+          type="button"
+          className={`wallet-button ${walletAddress ? "connected" : ""}`}
+          onClick={() => {
+            clearWalletError();
+            setModalOpen(true);
+          }}
+        >
+          {walletAddress ? <Dot /> : <Wallet size={14} />}
+          <span className={walletAddress ? "mono" : ""}>
+            {walletAddress ? truncateMid(walletAddress, 6, 4) : "Connect wallet"}
+          </span>
+          <ChevronDown size={13} />
+        </button>
+      </header>
 
-      <main className="flex-1 min-w-0 overflow-x-hidden">
-        <div className="max-w-7xl mx-auto p-6 md:p-8">
-          <WalletHealthBanner />
-          {children}
+      <div className="network-strip">
+        <span>
+          <Dot />
+          Stellar Testnet <span className="separator">/</span> Protocol 30
+        </span>
+        <span className="network-right">
+          <Box size={12} /> Ledger{" "}
+          <span className="mono">
+            {latestLedger ? latestLedger.toLocaleString("en-US") : "syncing…"}
+          </span>
+          <span className="separator">·</span>~5s finality
+        </span>
+      </div>
+
+      <WalletHealthBanner />
+
+      {faucetNotice ? (
+        <div
+          role="status"
+          className={`mb-5 flex flex-wrap items-center justify-between gap-2 border border-border px-4 py-3 text-[11px] font-medium ${
+            faucetNotice.tone === "mint"
+              ? "bg-success text-foreground"
+              : faucetNotice.tone === "error"
+                ? "bg-accent text-destructive"
+                : "bg-muted text-foreground"
+          }`}
+        >
+          <span className="flex flex-wrap items-center gap-2">
+            {faucetNotice.tone === "info" ? <Loader2 size={13} className="spinner" /> : <Dot />}
+            {faucetNotice.message}
+            {faucetNotice.explorerUrl ? (
+              <a
+                href={faucetNotice.explorerUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="underline font-semibold inline-flex items-center gap-1"
+              >
+                View on Stellar Expert <ArrowUpRight size={11} />
+              </a>
+            ) : null}
+          </span>
+          <button
+            type="button"
+            className="underline text-[10px] font-semibold"
+            onClick={clearFaucetNotice}
+          >
+            Dismiss
+          </button>
         </div>
-      </main>
+      ) : null}
+
+      <main>{children}</main>
+
+      <footer className="site-footer">
+        <span>
+          <BrandMark />
+          Built for agents. Secured for the quantum era.
+        </span>
+        <div>
+          <span className="footer-network">
+            <Dot /> Stellar Testnet · Live
+          </span>
+          <a href="https://developers.stellar.org" target="_blank" rel="noreferrer">
+            Stellar docs <ArrowUpRight size={12} />
+          </a>
+          <span>Protocol 30 · CAP-84 / CAP-87 / CAP-88</span>
+        </div>
+      </footer>
+
+      <Modal
+        open={modalOpen}
+        title={walletAddress ? "Wallet connected" : "Connect your wallet"}
+        description={
+          walletAddress
+            ? "Active Varial Stellar Testnet wallet."
+            : "Connect Varial for x402 Soroban signAuthEntry on Stellar Testnet."
+        }
+        onClose={() => setModalOpen(false)}
+      >
+        {walletAddress ? (
+          <div className="space-y-4">
+            <div className="inset-panel mono text-[11px] break-all flex items-center justify-between gap-2">
+              <span>{walletAddress}</span>
+              <CopyButton value={walletAddress} label="Copy connected wallet address" />
+            </div>
+            <button type="button" className="button secondary full" onClick={disconnectWallet}>
+              <LogOut size={14} />
+              Disconnect wallet
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div className="wallet-options">
+              <button
+                type="button"
+                className="button secondary full"
+                disabled={connecting}
+                onClick={() => void connectWallet()}
+              >
+                <span className="flex items-center gap-2">
+                  {connecting ? (
+                    <Loader2 size={16} className="spinner" />
+                  ) : (
+                    <Wallet size={16} className="text-primary" />
+                  )}
+                  Varial (x402 Soroban Auth)
+                </span>
+                <ArrowUpRight size={15} />
+              </button>
+            </div>
+            {walletError ? <p className="notice error">{walletError}</p> : null}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }
