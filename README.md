@@ -3,7 +3,6 @@
 **Schrödinger's Stash** *(formerly VaultMux)* is an end-to-end payment gateway, CAP-84 shared muxed omnibus vault, CAP-87 ML-DSA-65 smart account controller, and chain-wide x402/MPP transaction indexer built for **Stellar Testnet (Protocol 30 "Bell")**.
 
 ## Strict Scope
-- **No chargebacks, refunds, or `MEMO_RETURN` dispute logic.** Every settlement is final.
 - **No software/Wasm fallback for ML-DSA.** `pq_controller` strictly uses the native Protocol 30 CAP-87 host function `env.crypto().ml_dsa_65_verify`.
 - Targets **Stellar Testnet** (`https://soroban-testnet.stellar.org`, passphrase `Test SDF Network ; September 2015`).
 
@@ -28,21 +27,21 @@ vaultmux/
   - **EURC:** Official Testnet SAC (`CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ`, Issuer: `GB3Q6QDZYTHWT7E5PVS3W7FUT5GVAFC5KSZFFLPU25GO7VTC3NM2ZTVO`)
   - **USDT0:** Custom SEP-41 Testnet contract (`CDU4OV5JPMHLH2EX6GRYBKZAI24H6Y4PYDKMQQTZZIWK7UAW423MH5C7`) deployed by `scripts/deploy-testnet.sh` because no official USDT0 Testnet faucet exists. **Moving to Mainnet:** simply replace `USDT0_CONTRACT_ID`, `USDC_CONTRACT_ID`, and `EURC_CONTRACT_ID` in `.env` with the Mainnet SAC addresses (all use 7 decimals).
 
-## Database & Free-Tier Cloud Deployment
-- **Supabase Postgres (Free Tier):** Both `gateway/` (`agents` table) and `indexer/` (`indexed_transactions`, `indexer_state`, `known_facilitators`) share the lean Supabase schema in `supabase/migrations/20261226000001_vaultmux_init.sql` via the Session Pooler `DATABASE_URL`. Zero local `agents.json` file, zero Supabase Realtime/Storage/Edge Function add-ons.
+## Database &Cloud Deployment
+- **Supabase Postgres :** Both `gateway/` (`agents` table) and `indexer/` (`indexed_transactions`, `indexer_state`, `known_facilitators`) share the lean Supabase schema in `supabase/migrations/20261226000001_vaultmux_init.sql` via the Session Pooler `DATABASE_URL`. Zero local `agents.json` file, zero Supabase Realtime/Storage/Edge Function add-ons.
 - **Zero-Cost Hosting:**
-  - Database → **Supabase** Free Tier
-  - Frontend (`web/`) → **Vercel** Free Tier
+  - Database → **Supabase** 
+  - Frontend (`web/`) → **Vercel** 
   - Backend (`gateway/` + `indexer/`) → two **Render** Free Web Services pointing at the same Supabase `DATABASE_URL`
   - Contracts (`contracts/`) → live on **Stellar Testnet**
 
-## Strict Zero-Mock Guarantees
-- **100% on-chain x402 settlement:** Off-chain `x402-verified-auth` fallback has been completely removed. Every `EURC`, `USDC`, and Testnet `USDT0` payment settles on-chain via `@x402/stellar`.
-- **Wallet health & trustline alerts:** `GET /api/v1/health/wallets` (and startup terminal logs + top dashboard warning banner) inspects `CLIENT_PUBLIC_KEY`, `FACILITATOR_PUBLIC_KEY`, and `DEPLOYER_PUBLIC_KEY` for `XLM`, `EURC`, `USDC`, and `USDT0` balances and missing trustlines.
-- **Browser wallets vs. Agent Simulation:** The Paywall Playground uses **Varial** (`@stellar/varial-sdk`) for x402 Soroban `signAuthEntry` and supports **Freighter**. Backend `CLIENT_SECRET_KEY` signing is gated behind an explicit **Agent-to-Agent Simulation Mode** toggle.
-- **Zero fake Explorer data:** Fake/seeded MPP rows are removed. Live `MPP` count honestly displays `0 MPP transactions — No live MPP traffic detected on Stellar Testnet yet` until real MPP traffic appears.
-- **Verified x402 facilitator registry:** `GET /v1/facilitators` lists the real `x402.org` (Coinbase) Stellar Testnet signers, **OpenZeppelin Channels Testnet** (`GCNJB6V5YIODDSSCWXZ2VOKMRPRVZ2V723RRQS6STXE6NWTGVOJY35CN`), and our own VaultMux facilitator.
-
+## On-Chain Guarantees
+- **100% On-Chain Settlement:** Every `EURC`, `USDC`, and `USDT0` payment settles directly on **Stellar Testnet (Protocol 30)** via `@x402/stellar` and native Soroban contracts.
+- **Real-Time Wallet Monitoring:** `GET /api/v1/health/wallets` (plus startup logs and a top dashboard alert banner) tracks live `XLM`, `EURC`, `USDC`, and `USDT0` balances and trustlines across `CLIENT_PUBLIC_KEY`, `FACILITATOR_PUBLIC_KEY`, and `DEPLOYER_PUBLIC_KEY`.
+- **Explicit Signing Separation:** Human-initiated payments use browser wallet pop-ups (**Varial** via `@stellar/varial-sdk` for Soroban `signAuthEntry`, alongside **Freighter** support), while autonomous backend execution is gated behind an explicit **Agent-to-Agent Simulation Mode** toggle.
+- **Live On-Chain Indexing:** The explorer indexes strictly live Stellar Testnet ledger events across **x402**, **MPP**, and **VaultMux**, showing real-time counts and honest empty states when traffic for a protocol is zero.
+- **Verified Facilitator Registry:** `GET /v1/facilitators` tracks verified Stellar Testnet facilitators, including `x402.org` (Coinbase), **OpenZeppelin Channels Testnet** (`GCNJB6V5YIODDSSCWXZ2VOKMRPRVZ2V723RRQS6STXE6NWTGVOJY35CN`), and our own VaultMux facilitator.
+- 
 ## Quick Start
 
 ### 1. Start PostgreSQL
@@ -61,7 +60,7 @@ This deploys `usdt0_token`, `pq_controller` (initialized with a real 1,952-byte 
 ```bash
 ./scripts/verify-all.sh
 ```
-Runs Supabase DB & zero-mock checks, Soroban contract tests + WASM build, gateway Vitest + wallet health + `402` challenge + two-pass ML-DSA simulation smoke tests, indexer migrations/tests/`npm run sync` + REST/WebSocket handshake checks, live vault balance assertions, Next.js typecheck/build, and Playwright E2E across all 4 views.
+Runs Supabase DB, Soroban contract tests + WASM build, gateway Vitest + wallet health + `402` challenge + two-pass ML-DSA simulation smoke tests, indexer migrations/tests/`npm run sync` + REST/WebSocket handshake checks, live vault balance assertions, Next.js typecheck/build, and Playwright E2E across all 4 views.
 
 ## Live Stellar Testnet Proofs (Protocol 30)
 - **`deposit_muxed` (`sub_id = 1001`, `100.0000000 USDT0`):** https://stellar.expert/explorer/testnet/tx/52132555f464661880d1bf1f725637f1a7dcea58e1d144cb4043ca40aa2d998b
@@ -75,7 +74,7 @@ Runs Supabase DB & zero-mock checks, Soroban contract tests + WASM build, gatewa
 - **Facilitator registry:** Includes verified `x402.org` (Coinbase) signers, **OpenZeppelin Channels Testnet** (`GCNJB6V5YIODDSSCWXZ2VOKMRPRVZ2V723RRQS6STXE6NWTGVOJY35CN`), and our own VaultMux facilitator. Rail402 (DNS failed) and Vellar (`503`) are not yet auto-registered.
 - **Zero live MPP traffic** currently exists on Stellar Testnet; `/explorer` honestly displays an empty state for `MPP`.
 - **`@stellar/freighter-api` deprecation warning** appears during build because both `@stellar/varial-sdk` (primary for x402 auth-entry signing) and Freighter remain wired.
-- **Render Free Tier** sleeps idle web services after 15 minutes (~30–60s cold start on wake).
+- **Render** sleeps idle web services after 15 minutes (~30–60s cold start on wake).
 
 ## Modules & Endpoints
 
