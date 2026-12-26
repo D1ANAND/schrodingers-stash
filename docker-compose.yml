@@ -1,0 +1,69 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: vaultmux-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-vaultmux}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vaultmux}
+      POSTGRES_DB: ${POSTGRES_DB:-vaultmux}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vaultmux} -d ${POSTGRES_DB:-vaultmux}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    container_name: vaultmux-gateway
+    profiles: ["app"]
+    env_file:
+      - .env
+    environment:
+      PORT: 3001
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  indexer:
+    build:
+      context: ./indexer
+      dockerfile: Dockerfile
+    container_name: vaultmux-indexer
+    profiles: ["app"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-vaultmux}:${POSTGRES_PASSWORD:-vaultmux}@postgres:5432/${POSTGRES_DB:-vaultmux}
+      PORT: 3002
+    ports:
+      - "3002:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    container_name: vaultmux-web
+    profiles: ["app"]
+    environment:
+      NEXT_PUBLIC_GATEWAY_URL: http://localhost:3001
+      NEXT_PUBLIC_INDEXER_URL: http://localhost:3002
+      NEXT_PUBLIC_INDEXER_WS_URL: ws://localhost:3002/ws
+    ports:
+      - "3000:3000"
+    depends_on:
+      - gateway
+      - indexer
+
+volumes:
+  postgres_data:

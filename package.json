@@ -1,0 +1,14 @@
+{
+  "name": "schrodingers-stash",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Schrodinger's Stash — Quantum-safe multi-stablecoin payment gateway, CAP-84 shared muxed vault, and chain-wide x402/MPP indexer on Stellar Testnet (Protocol 30)",
+  "scripts": {
+    "build:gateway": "npm --prefix gateway run build",
+    "build:indexer": "npm --prefix indexer run build",
+    "build:web": "npm --prefix web run build",
+    "test:gateway": "npm --prefix gateway test",
+    "test:indexer": "npm --prefix indexer test",
+    "test:web": "npm --prefix web run test:e2e"
+  }
+}

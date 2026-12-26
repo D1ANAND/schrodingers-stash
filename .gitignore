@@ -1,0 +1,33 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+.stellar/
+supabase/.temp/
+
+# Rust / Soroban
+contracts/target/
+**/target/
+
+# Node / Next.js
+node_modules/
+**/node_modules/
+web/.next/
+web/out/
+gateway/dist/
+indexer/dist/
+*.tsbuildinfo
+
+# Test artifacts & temp files
+playwright-report/
+test-results/
+coverage/
+*.log
+*.tmp
+tmp/
+
+# OS
+.DS_Store
+Thumbs.db

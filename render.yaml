@@ -1,0 +1,96 @@
+# Render Blueprint for Schrodinger's Stash (Free Tier)
+# Secrets are marked `sync: false` — upload them manually from .env.render.indexer and .env.render.gateway.
+services:
+  - type: web
+    name: schrodingers-stash-indexer
+    runtime: node
+    plan: free
+    rootDir: indexer
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: STELLAR_NETWORK
+        value: testnet
+      - key: STELLAR_RPC_URL
+        value: https://soroban-testnet.stellar.org
+      - key: STELLAR_HORIZON_URL
+        value: https://horizon-testnet.stellar.org
+      - key: STELLAR_NETWORK_PASSPHRASE
+        value: "Test SDF Network ; September 2015"
+      - key: USDC_ISSUER
+        sync: false
+      - key: EURC_ISSUER
+        sync: false
+      - key: USDC_CONTRACT_ID
+        sync: false
+      - key: EURC_CONTRACT_ID
+        sync: false
+      - key: USDT0_CONTRACT_ID
+        sync: false
+      - key: VAULT_MUX_CONTRACT_ID
+        sync: false
+      - key: PQ_CONTROLLER_CONTRACT_ID
+        sync: false
+      - key: FACILITATOR_PUBLIC_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+
+  - type: web
+    name: schrodingers-stash-gateway
+    runtime: node
+    plan: free
+    rootDir: gateway
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: STELLAR_NETWORK
+        value: testnet
+      - key: STELLAR_RPC_URL
+        value: https://soroban-testnet.stellar.org
+      - key: STELLAR_HORIZON_URL
+        value: https://horizon-testnet.stellar.org
+      - key: STELLAR_NETWORK_PASSPHRASE
+        value: "Test SDF Network ; September 2015"
+      - key: USDC_ISSUER
+        sync: false
+      - key: EURC_ISSUER
+        sync: false
+      - key: USDC_CONTRACT_ID
+        sync: false
+      - key: EURC_CONTRACT_ID
+        sync: false
+      - key: USDT0_CONTRACT_ID
+        sync: false
+      - key: PQ_CONTROLLER_CONTRACT_ID
+        sync: false
+      - key: VAULT_MUX_CONTRACT_ID
+        sync: false
+      - key: VAULT_MASTER_MUXED_ADDRESS
+        sync: false
+      - key: DEPLOYER_SECRET_KEY
+        sync: false
+      - key: DEPLOYER_PUBLIC_KEY
+        sync: false
+      - key: FACILITATOR_SECRET_KEY
+        sync: false
+      - key: FACILITATOR_PUBLIC_KEY
+        sync: false
+      - key: CLIENT_SECRET_KEY
+        sync: false
+      - key: CLIENT_PUBLIC_KEY
+        sync: false
+      - key: MLDSA65_PUBLIC_KEY_HEX
+        sync: false
+      - key: MLDSA65_SECRET_KEY_HEX
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: INDEXER_URL
+        sync: false

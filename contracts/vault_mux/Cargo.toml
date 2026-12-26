@@ -1,0 +1,18 @@
+[package]
+name = "vault_mux"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+pq_controller = { path = "../pq_controller" }
+usdt0_token = { path = "../usdt0_token" }
+ml-dsa = { version = "0.1.3", default-features = false }
+rand_chacha = "0.3"
