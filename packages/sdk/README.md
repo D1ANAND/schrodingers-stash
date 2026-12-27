@@ -18,8 +18,8 @@ Create one client pointing to your Schrödinger's Stash gateway and indexer URLs
 import { SchrodingersStashClient } from "schrodingers-stash-sdk";
 
 const stash = new SchrodingersStashClient({
-  gatewayUrl: "http://localhost:3001", // or your deployed gateway URL
-  indexerUrl: "http://localhost:3002", // or your deployed indexer URL
+  gatewayUrl: "https://schrodingers-stash-gateway.onrender.com", // or http://localhost:3001
+  indexerUrl: "https://schrodingers-stash-indexer.onrender.com", // or http://localhost:3002
 });
 ```
 
@@ -151,6 +151,9 @@ const drip = await stash.dripTestnetUsdt0({ address: "G..." });
 ```
 
 ## Links
+- Live Demo: https://schrodingers-stash.vercel.app
+- Live Gateway: https://schrodingers-stash-gateway.onrender.com/health
+- Live Indexer: https://schrodingers-stash-indexer.onrender.com/health
 - GitHub: https://github.com/D1ANAND/schrodingers-stash
 - Network: Stellar Testnet (Protocol 30)
 

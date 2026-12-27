@@ -10,7 +10,9 @@
 | :--- | :--- |
 | **npm SDK** | [`schrodingers-stash-sdk`](https://www.npmjs.com/package/schrodingers-stash-sdk) (`npm install schrodingers-stash-sdk`) |
 | **GitHub** | https://github.com/D1ANAND/schrodingers-stash |
-| **Live Demo** | *Add Vercel URL after deploy* |
+| **Live Demo** | https://schrodingers-stash.vercel.app |
+| **Live Gateway** | https://schrodingers-stash-gateway.onrender.com/health |
+| **Live Indexer** | https://schrodingers-stash-indexer.onrender.com/health |
 | **Demo Video** | *Add 60s demo video link* |
 
 ---
@@ -86,8 +88,8 @@ npm install schrodingers-stash-sdk
 import { SchrodingersStashClient } from "schrodingers-stash-sdk";
 
 const client = new SchrodingersStashClient({
-  gatewayUrl: "http://localhost:3001", // or your deployed Render gateway URL
-  indexerUrl: "http://localhost:3002", // or your deployed Render indexer URL
+  gatewayUrl: "https://schrodingers-stash-gateway.onrender.com", // or http://localhost:3001
+  indexerUrl: "https://schrodingers-stash-indexer.onrender.com", // or http://localhost:3002
 });
 
 // 1. x402 multi-stablecoin paywall (EURC / USDT0 / USDC)
