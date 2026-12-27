@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@noble/post-quantum": "^0.8.1",
+    "@stellar/mpp": "^0.7.1",
     "@stellar/stellar-sdk": "^17.5.0",
     "@types/pg": "^8.23.1",
     "@x402/core": "^2.35.0",
@@ -18,7 +19,9 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "mppx": "^0.6.29",
     "pg": "^8.23.1",
+    "viem": "^2.58.15",
     "zod": "^3.24.2"
   },
   "devDependencies": {

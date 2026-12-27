@@ -1,0 +1,61 @@
+{
+  "name": "schrodingers-stash-sdk",
+  "version": "0.1.1",
+  "description": "TypeScript SDK for Schrödinger's Stash: x402 multi-stablecoin paywalls, Stellar MPP pay-per-token streaming channels, CAP-84 muxed vaults, ML-DSA-65 post-quantum payouts, and chain-wide indexing.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "keywords": [
+    "stellar",
+    "soroban",
+    "x402",
+    "mpp",
+    "payment-channels",
+    "post-quantum",
+    "ml-dsa-65",
+    "ai-agents",
+    "protocol-30",
+    "cap-84",
+    "cap-87"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/D1ANAND/schrodingers-stash.git",
+    "directory": "packages/sdk"
+  },
+  "homepage": "https://github.com/D1ANAND/schrodingers-stash#readme",
+  "bugs": {
+    "url": "https://github.com/D1ANAND/schrodingers-stash/issues"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "npm run typecheck && npm run build && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "tsup": "^8.4.0",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "schrodingers-stash": "file:../.."
+  }
+}

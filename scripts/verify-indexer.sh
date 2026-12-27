@@ -76,17 +76,32 @@ echo "$STATS_JSON" | node -e "
   console.log('PASS: /v1/stats total=' + total + ' x402=' + (d.byProtocol.x402?.count||0) + ' MPP=' + (d.byProtocol.MPP?.count||0) + ' VaultMux=' + vm);
 "
 echo "$FAC_JSON" | node -e "
-  const d = JSON.parse(require('fs').readFileSync(0,'utf8'));
+  const fs = require('fs');
+  const d = JSON.parse(fs.readFileSync(0,'utf8'));
   const oz = 'GCNJB6V5YIODDSSCWXZ2VOKMRPRVZ2V723RRQS6STXE6NWTGVOJY35CN';
-  if (!Array.isArray(d.facilitators) || d.facilitators.length < 5) {
-    console.error('FAIL: expected >= 5 registered facilitators, got', d.facilitators?.length);
+  const env = {};
+  try {
+    for (const l of fs.readFileSync('../.env','utf8').split(/\r?\n/)) {
+      const t = l.trim();
+      if (!t || t.startsWith('#')) continue;
+      const eq = t.indexOf('=');
+      if (eq !== -1) env[t.slice(0, eq).trim()] = t.slice(eq + 1).trim();
+    }
+  } catch {}
+  const mpp = env.MPP_CHANNEL_CONTRACT_ID;
+  if (!Array.isArray(d.facilitators) || d.facilitators.length < 6) {
+    console.error('FAIL: expected >= 6 registered facilitators (incl. OZ + MPP channel), got', d.facilitators?.length);
     process.exit(1);
   }
   if (!d.facilitators.some((f) => f.address === oz)) {
     console.error('FAIL: missing OpenZeppelin Channels Testnet facilitator:', oz);
     process.exit(1);
   }
-  console.log('PASS: /v1/facilitators count=' + d.facilitators.length + ' (includes OpenZeppelin Channels Testnet)');
+  if (mpp && !d.facilitators.some((f) => f.address === mpp && f.protocol === 'MPP')) {
+    console.error('FAIL: missing MPP channel contract in facilitators:', mpp);
+    process.exit(1);
+  }
+  console.log('PASS: /v1/facilitators count=' + d.facilitators.length + ' (includes OpenZeppelin Channels + MPP channel)');
 "
 
 echo "==> [verify-indexer] Testing real WebSocket handshake at ws://127.0.0.1:3002/ws"

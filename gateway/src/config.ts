@@ -20,6 +20,13 @@ export const config = {
   pqControllerContractId: process.env.PQ_CONTROLLER_CONTRACT_ID || "",
   vaultMasterSubId: process.env.VAULT_MASTER_SUB_ID || "1000",
 
+  mppChannelContractId: process.env.MPP_CHANNEL_CONTRACT_ID || "",
+  mppCommitmentPublicKey: process.env.MPP_COMMITMENT_PUBLIC_KEY || "",
+  mppCommitmentSecretKey: process.env.MPP_COMMITMENT_SECRET_KEY || "",
+  mppSecretKey: process.env.MPP_SECRET_KEY || "",
+  mppChunkPriceRaw: process.env.MPP_CHUNK_PRICE_RAW || "10000", // 0.0010000 USDT0 per token chunk
+  mppChunkPriceDecimal: process.env.MPP_CHUNK_PRICE_DECIMAL || "0.0010000",
+
   deployerSecretKey: process.env.DEPLOYER_SECRET_KEY || "",
   facilitatorSecretKey: process.env.FACILITATOR_SECRET_KEY || "",
   clientSecretKey: process.env.CLIENT_SECRET_KEY || "",

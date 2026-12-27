@@ -22,6 +22,15 @@ import {
 } from "./services/x402.js";
 import { executeMldsaBatchOnChain, simulateTwoPassMldsaBatch } from "./services/payouts.js";
 import { maybeDripTestnetUsdt0 } from "./services/faucet.js";
+import {
+  buildMppChannelChallenge,
+  closeMppChannelOnChain,
+  getMppChannelState,
+  parseMppAuthorizationHeader,
+  runMppStreamingDemo,
+  tokenizeInferenceResponse,
+  verifyMppCommitmentVoucher,
+} from "./services/mpp.js";
 import type { SupportedAsset } from "./types.js";
 
 const inferSchema = z.object({
@@ -143,6 +152,95 @@ export function createApp() {
     }
     try {
       const result = await maybeDripTestnetUsdt0(parsed.data.address.trim());
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Stellar MPP One-Way Payment Channel & Pay-Per-Token Streaming Endpoints
+  // ---------------------------------------------------------------------------
+
+  app.get("/api/v1/mpp/channel", async (_req: Request, res: Response) => {
+    try {
+      const state = await getMppChannelState();
+      res.json(state);
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post("/api/v1/ai-inference/stream", async (req: Request, res: Response) => {
+    const parsed = inferSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid request payload", details: parsed.error.flatten() });
+      return;
+    }
+
+    const authHeader = req.header("Authorization") || "";
+    const realm = req.get("host") || "localhost:3001";
+
+    if (!authHeader) {
+      try {
+        const { challenge, wwwAuthenticate } = await buildMppChannelChallenge(realm);
+        res.status(402).setHeader("WWW-Authenticate", wwwAuthenticate).json(challenge);
+      } catch (err) {
+        res.status(500).json({ error: (err as Error).message });
+      }
+      return;
+    }
+
+    try {
+      const cred = parseMppAuthorizationHeader(authHeader);
+      const verified = await verifyMppCommitmentVoucher(cred);
+      const tokens = tokenizeInferenceResponse(parsed.data.prompt);
+
+      res.setHeader("Content-Type", "text/event-stream");
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Connection", "keep-alive");
+      res.flushHeaders();
+
+      res.write(
+        `event: meta\ndata: ${JSON.stringify({
+          verified: true,
+          channelId: config.mppChannelContractId,
+          cumulativeRaw: verified.cumulativeRaw,
+          cumulativeDecimal: verified.cumulativeDecimal,
+          commitmentSignatureHex: verified.signatureHex,
+          onChainTxCount: 0,
+        })}\n\n`
+      );
+
+      for (let i = 0; i < tokens.length; i++) {
+        res.write(
+          `event: token\ndata: ${JSON.stringify({ index: i, token: tokens[i] })}\n\n`
+        );
+      }
+      res.write(`event: done\ndata: ${JSON.stringify({ tokensGenerated: tokens.length })}\n\n`);
+      res.end();
+    } catch (err) {
+      res.status(402).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post("/api/v1/mpp/stream-demo", async (req: Request, res: Response) => {
+    const parsed = inferSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid request payload", details: parsed.error.flatten() });
+      return;
+    }
+    try {
+      const result = await runMppStreamingDemo(parsed.data.prompt);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post("/api/v1/mpp/close", async (_req: Request, res: Response) => {
+    try {
+      const result = await closeMppChannelOnChain();
       res.json(result);
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });

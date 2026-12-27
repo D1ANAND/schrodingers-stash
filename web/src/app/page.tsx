@@ -32,6 +32,7 @@ import {
   ReceiptLinks,
   SecurityNote,
 } from "@/components/console/ui";
+import { MppStreamPanel } from "@/components/MppStreamPanel";
 
 interface ChallengeInfo {
   status: number;
@@ -102,6 +103,7 @@ function formatChallengeAmount(raw: string | undefined, decimals = 7): string | 
 export default function PaywallPlaygroundPage() {
   const { walletAddress, connecting, connectWallet, walletError } = useWallet();
   const [prompt, setPrompt] = useState("Summarize Protocol 30 CAP-84 and CAP-87 benefits.");
+  const [activeTab, setActiveTab] = useState<"x402" | "mpp">("x402");
   const [selectedAsset, setSelectedAsset] = useState<SupportedAsset>("USDT0");
   const [agentSimMode, setAgentSimMode] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -365,6 +367,33 @@ export default function PaywallPlaygroundPage() {
         </div>
       ) : null}
 
+      <div className="mode-toggle mb-6 max-w-md" role="tablist" aria-label="Payment protocol mode">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "x402"}
+          className={activeTab === "x402" ? "selected" : ""}
+          onClick={() => setActiveTab("x402")}
+        >
+          <Zap size={13} />
+          x402 Per-Request
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "mpp"}
+          className={activeTab === "mpp" ? "selected" : ""}
+          onClick={() => setActiveTab("mpp")}
+        >
+          <Globe size={13} />
+          Pay-Per-Token Stream (MPP)
+        </button>
+      </div>
+
+      {activeTab === "mpp" ? (
+        <MppStreamPanel />
+      ) : (
+      <>
       <div className="split-workspace">
         <Panel>
           <PanelHeading
@@ -670,6 +699,8 @@ export default function PaywallPlaygroundPage() {
         Powered by <span>Stellar Protocol 30</span> <span className="separator">·</span> Built on
         the x402 payment standard <ArrowUpRight size={10} className="inline" />
       </p>
+      </>
+      )}
     </>
   );
 }

@@ -1,0 +1,330 @@
+"use strict";
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+// src/index.ts
+var index_exports = {};
+__export(index_exports, {
+  SchrodingersStashClient: () => SchrodingersStashClient,
+  SchrodingersStashError: () => SchrodingersStashError
+});
+module.exports = __toCommonJS(index_exports);
+
+// src/client.ts
+function stripTrailingSlash(url) {
+  return url.replace(/\/+$/, "");
+}
+function deriveWsUrl(indexerUrl) {
+  const base = stripTrailingSlash(indexerUrl);
+  if (base.startsWith("https://")) return `wss://${base.slice("https://".length)}/ws`;
+  if (base.startsWith("http://")) return `ws://${base.slice("http://".length)}/ws`;
+  return `${base}/ws`;
+}
+function decodeBase64Json(b64) {
+  if (!b64) return null;
+  try {
+    const raw = typeof Buffer !== "undefined" ? Buffer.from(b64, "base64").toString("utf8") : atob(b64);
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+var SchrodingersStashError = class extends Error {
+  status;
+  body;
+  constructor(message, status, body) {
+    super(message);
+    this.name = "SchrodingersStashError";
+    this.status = status;
+    this.body = body;
+  }
+};
+var SchrodingersStashClient = class {
+  gatewayUrl;
+  indexerUrl;
+  indexerWsUrl;
+  fetchImpl;
+  constructor(options) {
+    this.gatewayUrl = stripTrailingSlash(options.gatewayUrl);
+    this.indexerUrl = stripTrailingSlash(options.indexerUrl);
+    this.indexerWsUrl = options.indexerWsUrl || deriveWsUrl(this.indexerUrl);
+    this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
+  }
+  async requestJson(url, init) {
+    const res = await this.fetchImpl(url, init);
+    const text = await res.text();
+    let parsed = null;
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = text;
+      }
+    }
+    if (!res.ok) {
+      const msg = parsed && typeof parsed === "object" && "error" in parsed ? String(parsed.error) : `Request failed with HTTP ${res.status}`;
+      throw new SchrodingersStashError(msg, res.status, parsed);
+    }
+    return parsed;
+  }
+  // ---------------------------------------------------------------------------
+  // 1. x402 Multi-Stablecoin Payments
+  // ---------------------------------------------------------------------------
+  /** Request an unpaid HTTP 402 dual-protocol challenge (x402 v2 + MPP). */
+  async getPaymentChallenge(params) {
+    const res = await this.fetchImpl(`${this.gatewayUrl}/api/v1/ai-inference`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        prompt: params?.prompt ?? "Hello Schr\xF6dinger's Stash",
+        preferredAsset: params?.asset
+      })
+    });
+    const paymentRequiredHeader = res.headers.get("PAYMENT-REQUIRED") || "";
+    const wwwAuthenticateHeader = res.headers.get("WWW-Authenticate") || "";
+    const body = await res.json();
+    const decoded = decodeBase64Json(paymentRequiredHeader) ?? body;
+    return {
+      status: res.status,
+      paymentRequiredHeader,
+      wwwAuthenticateHeader,
+      decoded
+    };
+  }
+  /** Build an unsigned Soroban transfer tx for browser-wallet `signAuthEntry` (e.g. Varial). */
+  async prepareX402Tx(params) {
+    return this.requestJson(`${this.gatewayUrl}/api/v1/playground/prepare-tx`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params)
+    });
+  }
+  /**
+   * Complete an HTTP 402 -> Pay -> 200 inference request on Stellar Testnet.
+   * Uses either a caller-supplied `paymentSignature` or `"agent-sim"` (backend CLIENT_SECRET_KEY).
+   */
+  async payAndInfer(params) {
+    const asset = params.asset ?? "USDT0";
+    const mode = params.mode ?? (params.paymentSignature ? "signature" : "agent-sim");
+    let paymentSignature = params.paymentSignature;
+    if (mode === "agent-sim") {
+      const signData = await this.requestJson(
+        `${this.gatewayUrl}/api/v1/playground/sign`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ asset })
+        }
+      );
+      paymentSignature = signData.paymentSignature;
+    }
+    if (!paymentSignature) {
+      throw new SchrodingersStashError(
+        "paymentSignature is required when mode is 'signature'",
+        400
+      );
+    }
+    const res = await this.fetchImpl(`${this.gatewayUrl}/api/v1/ai-inference`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "PAYMENT-SIGNATURE": paymentSignature
+      },
+      body: JSON.stringify({ prompt: params.prompt, preferredAsset: asset })
+    });
+    const paymentResponseHeader = res.headers.get("PAYMENT-RESPONSE") || "";
+    const payload = await res.json();
+    if (!res.ok) {
+      throw new SchrodingersStashError(
+        String(payload.error || `Payment rejected (${res.status})`),
+        res.status,
+        payload
+      );
+    }
+    return {
+      status: res.status,
+      paymentResponseHeader,
+      receipt: decodeBase64Json(paymentResponseHeader),
+      payload
+    };
+  }
+  // ---------------------------------------------------------------------------
+  // 2. MPP Pay-Per-Token Streaming Channels
+  // ---------------------------------------------------------------------------
+  /** Read live on-chain one-way-channel state and latest cumulative commitment. */
+  async getChannelState() {
+    return this.requestJson(`${this.gatewayUrl}/api/v1/mpp/channel`);
+  }
+  /**
+   * Run a metered pay-per-token AI inference stream backed by real `@stellar/mpp`
+   * off-chain cumulative Ed25519 commitments (0 on-chain transactions during stream).
+   */
+  async streamInference(params) {
+    const res = await this.fetchImpl(`${this.gatewayUrl}/api/v1/mpp/stream-demo`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: params.prompt })
+    });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new SchrodingersStashError(
+        String(errBody.error || `Stream failed (${res.status})`),
+        res.status,
+        errBody
+      );
+    }
+    const data = await res.json();
+    if (params.onToken && Array.isArray(data.chunks)) {
+      for (const chunk of data.chunks) {
+        params.onToken(chunk);
+      }
+    }
+    return data;
+  }
+  /** Close the MPP channel on-chain using the latest verified cumulative commitment. */
+  async closeChannel() {
+    return this.requestJson(`${this.gatewayUrl}/api/v1/mpp/close`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" }
+    });
+  }
+  // ---------------------------------------------------------------------------
+  // 3. CAP-84 Omnibus Vault
+  // ---------------------------------------------------------------------------
+  /** Read live pooled balances, liabilities, contract IDs, and batch nonce from `vault_mux`. */
+  async getVaultSummary() {
+    return this.requestJson(`${this.gatewayUrl}/api/v1/vault/summary`);
+  }
+  /** List all registered tenant/AI agents and their isolated on-chain virtual balances. */
+  async listAgents() {
+    const data = await this.requestJson(
+      `${this.gatewayUrl}/api/v1/agents`
+    );
+    return data.agents;
+  }
+  /** Register a new tenant/agent and derive a unique CAP-84 `W...` muxed contract address. */
+  async provisionAgent(params) {
+    return this.requestJson(`${this.gatewayUrl}/api/v1/agents`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params)
+    });
+  }
+  // ---------------------------------------------------------------------------
+  // 4. Post-Quantum ML-DSA-65 Batch Payouts
+  // ---------------------------------------------------------------------------
+  /** Perform a free two-pass Soroban RPC simulation for an ML-DSA-65 authorized batch (1-10 items). */
+  async simulateBatchPayout(payouts) {
+    return this.requestJson(
+      `${this.gatewayUrl}/api/v1/payouts/simulate`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ payouts })
+      }
+    );
+  }
+  /** Sign with ML-DSA-65 and submit a live batch payout transaction on Stellar Testnet. */
+  async executeBatchPayout(payouts) {
+    return this.requestJson(`${this.gatewayUrl}/api/v1/payouts/execute`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ payouts })
+    });
+  }
+  // ---------------------------------------------------------------------------
+  // 5. Chain-Wide Indexer & Real-Time Feed
+  // ---------------------------------------------------------------------------
+  /** Fetch aggregate counts, volumes, ML-DSA verified count, and latest indexed ledger. */
+  async getStats() {
+    return this.requestJson(`${this.indexerUrl}/v1/stats`);
+  }
+  /** Query indexed Stellar Testnet transactions with optional filters. */
+  async listTransactions(filters) {
+    const qs = new URLSearchParams();
+    if (filters?.protocol) qs.set("protocol", filters.protocol);
+    if (filters?.asset) qs.set("asset", filters.asset);
+    if (filters?.confidence) qs.set("confidence", filters.confidence);
+    if (filters?.subId) qs.set("subId", filters.subId);
+    if (filters?.limit !== void 0) qs.set("limit", String(filters.limit));
+    if (filters?.offset !== void 0) qs.set("offset", String(filters.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.requestJson(
+      `${this.indexerUrl}/v1/transactions${suffix}`
+    );
+  }
+  /** List all verified x402 / MPP / VaultMux facilitators and contracts. */
+  async listFacilitators() {
+    const data = await this.requestJson(
+      `${this.indexerUrl}/v1/facilitators`
+    );
+    return data.facilitators;
+  }
+  /** Fetch transaction history and summary for a single CAP-84 `sub_id`. */
+  async getAgentActivity(subId) {
+    return this.requestJson(
+      `${this.indexerUrl}/v1/agents/${String(subId)}`
+    );
+  }
+  /** Subscribe to live indexed transactions over WebSocket. */
+  subscribeTransactions(onEvent, options) {
+    const WsCtor = options?.WebSocketImpl ?? globalThis.WebSocket;
+    if (!WsCtor) {
+      throw new Error(
+        "No WebSocket implementation found. Pass options.WebSocketImpl on older Node runtimes."
+      );
+    }
+    const ws = new WsCtor(this.indexerWsUrl);
+    ws.onopen = () => options?.onOpen?.();
+    ws.onclose = () => options?.onClose?.();
+    ws.onerror = (err) => options?.onError?.(err);
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(String(ev.data));
+        if (msg.type === "tx" && msg.data) {
+          onEvent(msg.data);
+        }
+      } catch {
+      }
+    };
+    return {
+      close: () => ws.close()
+    };
+  }
+  // ---------------------------------------------------------------------------
+  // 6. Health & Testnet Auto-Faucet
+  // ---------------------------------------------------------------------------
+  /** Check live Testnet balances and trustlines for CLIENT, FACILITATOR, and DEPLOYER wallets. */
+  async getWalletHealth() {
+    return this.requestJson(`${this.gatewayUrl}/api/v1/health/wallets`);
+  }
+  /** Testnet-only: auto-mint 10 USDT0 to a G... address if balance is < 0.1 USDT0. */
+  async dripTestnetUsdt0(params) {
+    return this.requestJson(`${this.gatewayUrl}/api/v1/faucet/usdt0`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params)
+    });
+  }
+};
+// Annotate the CommonJS export names for ESM import in node:
+0 && (module.exports = {
+  SchrodingersStashClient,
+  SchrodingersStashError
+});
+//# sourceMappingURL=index.cjs.map

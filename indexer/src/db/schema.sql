@@ -58,7 +58,8 @@ CREATE TABLE IF NOT EXISTS known_facilitators (
 INSERT INTO known_facilitators (address, label, protocol, source) VALUES
   ('GC6CSXBV4C6RL3HEDTW57KXYXSSXKAWKGYDEOSATXM3XNKXSR2VRYN3K', 'x402.org (Coinbase) Stellar Signer #1', 'x402', 'https://x402.org/facilitator/supported'),
   ('GC5OLUZ4WANPN6VT7YGTK2SRMZG762KOVKJXHWIO4K57UBASO2FMNRET', 'x402.org (Coinbase) Stellar Signer #2', 'x402', 'https://x402.org/facilitator/supported'),
-  ('GCNJB6V5YIODDSSCWXZ2VOKMRPRVZ2V723RRQS6STXE6NWTGVOJY35CN', 'OpenZeppelin Channels Testnet', 'x402', 'https://channels.openzeppelin.com/x402/testnet')
+  ('GCNJB6V5YIODDSSCWXZ2VOKMRPRVZ2V723RRQS6STXE6NWTGVOJY35CN', 'OpenZeppelin Channels Testnet', 'x402', 'https://channels.openzeppelin.com/x402/testnet'),
+  ('CB26H2XSHK3ZIJXFGSIQ2SSVDDSUWGCNYEESUTJFRZJGOGEPH4CSSV3C', 'Schrödinger''s Stash MPP One-Way Channel', 'MPP', 'https://stellar.expert/explorer/testnet/contract/CB26H2XSHK3ZIJXFGSIQ2SSVDDSUWGCNYEESUTJFRZJGOGEPH4CSSV3C')
 ON CONFLICT (address) DO UPDATE SET
   label = EXCLUDED.label,
   protocol = EXCLUDED.protocol,

@@ -17,6 +17,15 @@ test.describe("Schrödinger's Stash 4-View Dashboard E2E", () => {
     await expect(page.getByText(/Decoded PAYMENT-REQUIRED/i)).toBeVisible();
   });
 
+  test("Paywall Playground MPP streaming tab renders live channel state", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("tab", { name: /Pay-Per-Token Stream \(MPP\)/i }).click();
+    await expect(page.getByText(/0 on-chain txs during stream/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("button", { name: /Start Metered Stream/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Close & Settle Channel On-Chain/i })).toBeVisible();
+    await expect(page.getByText(/MPP Channel ·/i)).toBeVisible({ timeout: 15_000 });
+  });
+
   test("Muxed Vault Dashboard renders live Supabase agents and vault balances", async ({ page }) => {
     await page.goto("/vault");
     await expect(page.getByRole("heading", { name: /CAP-84 Shared Muxed Vault/i })).toBeVisible();

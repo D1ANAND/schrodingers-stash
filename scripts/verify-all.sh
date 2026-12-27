@@ -35,7 +35,7 @@ assert_port_free() {
   "
 }
 
-echo "==> [verify-all] 1/5 Supabase DB & Zero-Mock Sanity Checks..."
+echo "==> [verify-all] 1/6 Supabase DB & Zero-Mock Sanity Checks..."
 (
   set -e
   if [ -f "gateway/.data/agents.json" ]; then
@@ -70,36 +70,38 @@ echo "==> [verify-all] 1/5 Supabase DB & Zero-Mock Sanity Checks..."
     (async () => {
       const t = await p.query("SELECT tablename FROM pg_tables WHERE schemaname = '\''public'\''");
       const names = t.rows.map(r => r.tablename);
-      for (const reqTable of ["agents", "indexed_transactions", "indexer_state", "known_facilitators"]) {
+      for (const reqTable of ["agents", "indexed_transactions", "indexer_state", "known_facilitators", "mpp_channel_commitments"]) {
         if (!names.includes(reqTable)) throw new Error("Missing table: " + reqTable);
       }
       const fake = await p.query("SELECT COUNT(*)::int AS cnt FROM indexed_transactions WHERE raw_metadata->>'\''source'\'' IN ('\''testnet-activity-seed'\'','\''mpp-sample-seed'\'','\''vaultmux-seed'\'')");
       if (fake.rows[0].cnt !== 0) throw new Error("Found " + fake.rows[0].cnt + " seeded fake rows in DB!");
       const agents = await p.query("SELECT COUNT(*)::int AS cnt FROM agents");
-      const facs = await p.query("SELECT address FROM known_facilitators");
+      const facs = await p.query("SELECT address, protocol FROM known_facilitators");
       const oz = "GCNJB6V5YIODDSSCWXZ2VOKMRPRVZ2V723RRQS6STXE6NWTGVOJY35CN";
-      if (facs.rows.length < 5) throw new Error("Expected >= 5 known_facilitators, got " + facs.rows.length);
+      const mpp = env.MPP_CHANNEL_CONTRACT_ID;
+      if (facs.rows.length < 6) throw new Error("Expected >= 6 known_facilitators (incl. OZ + MPP), got " + facs.rows.length);
       if (!facs.rows.some(r => r.address === oz)) throw new Error("Missing OpenZeppelin Channels Testnet facilitator");
-      console.log("PASS: Supabase tables verified; agents=" + agents.rows[0].cnt + "; facilitators=" + facs.rows.length + "; seeded_fake_rows=0");
+      if (!mpp || !facs.rows.some(r => r.address === mpp && r.protocol === "MPP")) throw new Error("Missing MPP_CHANNEL_CONTRACT_ID in known_facilitators");
+      console.log("PASS: Supabase tables verified; agents=" + agents.rows[0].cnt + "; facilitators=" + facs.rows.length + " (OZ + MPP); seeded_fake_rows=0");
       await p.end();
     })().catch(e => { console.error("FAIL:", e.message); process.exit(1); });
   '
 )
 record_result "Supabase DB + Zero-Mock Audit" $?
 
-echo "==> [verify-all] 2/5 Verifying Soroban contracts..."
+echo "==> [verify-all] 2/6 Verifying Soroban contracts..."
 bash "$ROOT_DIR/scripts/verify-contracts.sh"
 record_result "Soroban Contracts (cargo test + WASM build)" $?
 
-echo "==> [verify-all] 3/5 Verifying Gateway (Supabase + Wallet Alerts + Simulate + Zero-Mock)..."
+echo "==> [verify-all] 3/6 Verifying Gateway (x402 + MPP Streaming + Wallet Alerts + Simulate)..."
 bash "$ROOT_DIR/scripts/verify-gateway.sh"
 record_result "x402/MPP Gateway (Vitest + Health + 402 + Simulate)" $?
 
-echo "==> [verify-all] 4/5 Verifying Indexer (Supabase + Live Sync + REST/WS)..."
+echo "==> [verify-all] 4/6 Verifying Indexer (Supabase + Live Sync + REST/WS)..."
 bash "$ROOT_DIR/scripts/verify-indexer.sh"
 record_result "Chain-Wide Indexer (Supabase + REST/WS)" $?
 
-echo "==> [verify-all] 5/5 Verifying Web build, Vault balance & Playwright E2E..."
+echo "==> [verify-all] 5/6 Verifying Web build, Vault balance & Playwright E2E..."
 (
   set -e
   cd "$ROOT_DIR/web"
@@ -169,6 +171,17 @@ echo "==> [verify-all] 5/5 Verifying Web build, Vault balance & Playwright E2E..
   npx playwright test
 )
 record_result "Next.js Web (typecheck + build + Playwright E2E)" $?
+
+echo "==> [verify-all] 6/6 Verifying TypeScript SDK (packages/sdk build + test + pack)..."
+(
+  set -e
+  cd "$ROOT_DIR/packages/sdk"
+  npm run typecheck
+  npm run build
+  npm test
+  npm pack --dry-run
+)
+record_result "TypeScript SDK (build + Vitest + npm pack --dry-run)" $?
 
 echo ""
 echo "=============================================="

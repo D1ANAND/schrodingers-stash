@@ -36,6 +36,8 @@ services:
         sync: false
       - key: FACILITATOR_PUBLIC_KEY
         sync: false
+      - key: MPP_CHANNEL_CONTRACT_ID
+        sync: false
       - key: DATABASE_URL
         sync: false
 
@@ -89,6 +91,14 @@ services:
       - key: MLDSA65_PUBLIC_KEY_HEX
         sync: false
       - key: MLDSA65_SECRET_KEY_HEX
+        sync: false
+      - key: MPP_CHANNEL_CONTRACT_ID
+        sync: false
+      - key: MPP_COMMITMENT_PUBLIC_KEY
+        sync: false
+      - key: MPP_COMMITMENT_SECRET_KEY
+        sync: false
+      - key: MPP_SECRET_KEY
         sync: false
       - key: DATABASE_URL
         sync: false
