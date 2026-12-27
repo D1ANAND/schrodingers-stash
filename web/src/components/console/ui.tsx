@@ -163,8 +163,8 @@ export function ReceiptLinks({
   contractId?: string;
   lab?: boolean;
 }) {
-  const expertUrl = txHash
-    ? `https://stellar.expert/explorer/testnet/tx/${txHash}`
+  const horizonUrl = txHash
+    ? `https://horizon-testnet.stellar.org/transactions/${txHash}`
     : null;
   const labUrl = contractId
     ? `https://lab.stellar.org/r/testnet/contract/${contractId}`
@@ -172,9 +172,9 @@ export function ReceiptLinks({
 
   return (
     <div className="receipt-links">
-      {expertUrl ? (
-        <a href={expertUrl} target="_blank" rel="noreferrer" className="button secondary small">
-          View on Stellar Expert <ArrowUpRight size={13} />
+      {horizonUrl ? (
+        <a href={horizonUrl} target="_blank" rel="noreferrer" className="button secondary small">
+          View on Horizon Testnet <ArrowUpRight size={13} />
         </a>
       ) : null}
       {lab ? (

@@ -64,8 +64,17 @@ const stream = await stash.streamInference({
 
 // Settle and close the channel on-chain in 1 transaction
 const closed = await stash.closeChannel();
-console.log("Closed:", closed.explorerUrl);
+console.log("Closed (Horizon Testnet):", closed.explorerUrl);
+
+// Need to test again after closing? Deploy & fund a fresh channel in 1 call (Testnet)
+const fresh = await stash.deployNewChannel({
+  amountDecimal: "5.0000000",
+  refundWaitingPeriod: 720,
+});
+console.log("New channel:", fresh.channelId, fresh.explorerUrl);
 ```
+
+*Both `payAndInfer()` and `streamInference()` return live Gemini AI responses when the gateway has `GEMINI_API_KEY` set, and every `explorerUrl` links directly to Horizon Testnet.*
 
 ### 3. Shared Vault & Agent Deposit Addresses (`CAP-84`)
 Give every user or AI agent its own `W...` deposit address inside one shared Soroban vault.

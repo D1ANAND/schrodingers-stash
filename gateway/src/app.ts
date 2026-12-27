@@ -22,9 +22,11 @@ import {
 } from "./services/x402.js";
 import { executeMldsaBatchOnChain, simulateTwoPassMldsaBatch } from "./services/payouts.js";
 import { maybeDripTestnetUsdt0 } from "./services/faucet.js";
+import { generateGeminiResponse } from "./services/llm.js";
 import {
   buildMppChannelChallenge,
   closeMppChannelOnChain,
+  deployNewMppChannel,
   getMppChannelState,
   parseMppAuthorizationHeader,
   runMppStreamingDemo,
@@ -124,14 +126,16 @@ export function createApp() {
     try {
       const receipt = await verifyAndSettlePayment(paymentSig, resourceUrl);
       void notifyIndexer(receipt);
+      const llm = await generateGeminiResponse(parsed.data.prompt);
       const responseHeader = Buffer.from(JSON.stringify(receipt), "utf8").toString("base64");
       res
         .status(200)
         .setHeader("PAYMENT-RESPONSE", responseHeader)
         .json({
-          model: "vaultmux-protocol30-inference-v1",
+          model: llm.model,
+          provider: llm.provider,
           prompt: parsed.data.prompt,
-          output: `Verified on-chain settlement of 0.10 ${receipt.asset} on Stellar Testnet (Protocol 30). VaultMux inference unlocked with zero chargeback risk.`,
+          output: llm.text,
           payment: receipt,
           unlockedAt: new Date().toISOString(),
         });
@@ -242,6 +246,24 @@ export function createApp() {
     try {
       const result = await closeMppChannelOnChain();
       res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post("/api/v1/mpp/channel/deploy", async (req: Request, res: Response) => {
+    const schema = z.object({
+      amountDecimal: z.string().optional(),
+      refundWaitingPeriod: z.number().int().min(10).max(100_000).optional(),
+    });
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid channel deploy payload", details: parsed.error.flatten() });
+      return;
+    }
+    try {
+      const result = await deployNewMppChannel(parsed.data);
+      res.status(201).json(result);
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }

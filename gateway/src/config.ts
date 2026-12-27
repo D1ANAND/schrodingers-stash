@@ -27,6 +27,9 @@ export const config = {
   mppChunkPriceRaw: process.env.MPP_CHUNK_PRICE_RAW || "10000", // 0.0010000 USDT0 per token chunk
   mppChunkPriceDecimal: process.env.MPP_CHUNK_PRICE_DECIMAL || "0.0010000",
 
+  geminiApiKey: process.env.GEMINI_API_KEY || "",
+  geminiModel: process.env.GEMINI_MODEL || "gemini-2.5-flash",
+
   deployerSecretKey: process.env.DEPLOYER_SECRET_KEY || "",
   facilitatorSecretKey: process.env.FACILITATOR_SECRET_KEY || "",
   clientSecretKey: process.env.CLIENT_SECRET_KEY || "",

@@ -4,6 +4,7 @@ import {
   Address,
   Contract,
   Keypair,
+  Operation,
   StrKey,
   TransactionBuilder,
   nativeToScVal,
@@ -14,6 +15,7 @@ import {
 import { Store } from "mppx/server";
 import { config } from "../config.js";
 import { pool } from "../db/pool.js";
+import { generateGeminiResponse, splitIntoMeteredChunks } from "./llm.js";
 
 // Single-process atomic CAS store from mppx/server, paired with Postgres conditional UPDATE CAS
 // (`mpp_channel_commitments`) so cumulative commitments remain monotonic across restarts.
@@ -21,6 +23,23 @@ const mppStore = Store.memory();
 
 const ALL_ZEROS = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 const DEFAULT_FEE = "10000";
+// Uploaded stellar-experimental/one-way-channel WASM hash on Stellar Testnet (Protocol 30)
+const MPP_CHANNEL_WASM_HASH =
+  process.env.MPP_CHANNEL_WASM_HASH ||
+  "7a6a9b6d1fb29e668ed3e8fd462a7baf4fdea3e34cd77f37053092511c1d6ded";
+
+export interface DeployMppChannelResult {
+  channelId: string;
+  txHash: string;
+  assetSymbol: string;
+  amountRaw: string;
+  amountDecimal: string;
+  refundWaitingPeriod: number;
+  ledgerSequence: number;
+  explorerUrl: string;
+  labUrl: string;
+  deployedAt: string;
+}
 
 export interface MppChannelState {
   channelId: string;
@@ -227,10 +246,25 @@ async function persistCommitmentCas(
   return (res.rowCount ?? 0) > 0;
 }
 
+async function syncActiveChannelFromDb(): Promise<void> {
+  try {
+    const res = await pool.query(
+      `SELECT channel_id FROM mpp_channel_commitments WHERE closed_tx_hash IS NULL ORDER BY updated_at DESC LIMIT 1`
+    );
+    const active = res.rows[0]?.channel_id as string | undefined;
+    if (active && StrKey.isValidContract(active)) {
+      config.mppChannelContractId = active;
+    }
+  } catch {
+    // Keep current env channel ID if DB lookup is temporarily unavailable.
+  }
+}
+
 /**
  * Read live on-chain state of the deployed Stellar MPP one-way-channel contract.
  */
 export async function getMppChannelState(): Promise<MppChannelState> {
+  await syncActiveChannelFromDb();
   assertMppConfigured();
   const channelId = config.mppChannelContractId;
   const server = new rpc.Server(config.rpcUrl);
@@ -507,13 +541,10 @@ export async function runMppStreamingDemo(prompt: string): Promise<{
   const chunkCostRaw = BigInt(config.mppChunkPriceRaw);
   let runningCumulative = BigInt(initialState.latestCumulativeRaw);
 
-  // Group words into 8 readable metered chunks so live simulation + signing completes in ~3-5s.
-  const rawTokens = tokenizeInferenceResponse(prompt);
-  const groupedChunks: string[] = [];
-  const wordsPerChunk = Math.max(1, Math.ceil(rawTokens.length / 8));
-  for (let i = 0; i < rawTokens.length; i += wordsPerChunk) {
-    groupedChunks.push(rawTokens.slice(i, i + wordsPerChunk).join(""));
-  }
+  // Generate a real response from Gemini and scale chunk count with actual output length
+  // (shorter answers cost fewer chunks; longer answers cost more, capped at 16 for fast RPC sims).
+  const llm = await generateGeminiResponse(prompt);
+  const groupedChunks = splitIntoMeteredChunks(llm.text, 6, 16);
 
   const chunks: MppStreamChunk[] = [];
   let textSoFar = "";
@@ -669,8 +700,163 @@ export async function closeMppChannelOnChain(): Promise<{
     amountRaw: persisted.cumulativeRaw.toString(),
     amountDecimal: formatStroops(persisted.cumulativeRaw),
     ledgerSequence,
-    explorerUrl: `https://stellar.expert/explorer/testnet/tx/${sent.hash}`,
+    explorerUrl: `https://horizon-testnet.stellar.org/transactions/${sent.hash}`,
     labUrl: `https://lab.stellar.org/r/testnet/contract/${channelId}`,
     closedAt: new Date().toISOString(),
+  };
+}
+
+function parseDecimalToStroops(decimalStr: string, decimals = 7): bigint {
+  const cleaned = decimalStr.trim();
+  if (!/^\d+(\.\d+)?$/.test(cleaned)) {
+    throw new Error(`Invalid amount: ${decimalStr}`);
+  }
+  const [whole, frac = ""] = cleaned.split(".");
+  if (frac.length > decimals) {
+    throw new Error(`Amount exceeds ${decimals} decimal places`);
+  }
+  return BigInt(whole) * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, "0"));
+}
+
+/**
+ * Deploy and fund a brand-new `one-way-channel` contract on Stellar Testnet using
+ * the already-uploaded Testnet WASM hash (no local .wasm file or CLI required).
+ * Registers the new contract in `known_facilitators` and `mpp_channel_commitments`,
+ * then switches the live gateway to the new channel immediately.
+ */
+export async function deployNewMppChannel(opts?: {
+  amountDecimal?: string;
+  refundWaitingPeriod?: number;
+}): Promise<DeployMppChannelResult> {
+  if (config.caip2Network !== "stellar:testnet") {
+    throw new Error("One-click MPP channel deployment is restricted to stellar:testnet");
+  }
+  if (!config.clientSecretKey || !StrKey.isValidEd25519SecretSeed(config.clientSecretKey)) {
+    throw new Error("CLIENT_SECRET_KEY is required to deploy & fund a new MPP channel");
+  }
+  if (
+    !config.facilitatorSecretKey ||
+    !StrKey.isValidEd25519SecretSeed(config.facilitatorSecretKey)
+  ) {
+    throw new Error("FACILITATOR_SECRET_KEY is required as the MPP channel recipient");
+  }
+  if (
+    !config.mppCommitmentPublicKey ||
+    !StrKey.isValidEd25519PublicKey(config.mppCommitmentPublicKey)
+  ) {
+    throw new Error("MPP_COMMITMENT_PUBLIC_KEY is not configured in .env");
+  }
+  const usdt0ContractId = config.assets.USDT0.contractId;
+  if (!usdt0ContractId || !StrKey.isValidContract(usdt0ContractId)) {
+    throw new Error("USDT0_CONTRACT_ID is not configured in .env");
+  }
+
+  const amountDecimal = opts?.amountDecimal?.trim() || "5.0000000";
+  const amountRaw = parseDecimalToStroops(amountDecimal, 7);
+  if (amountRaw <= 0n || amountRaw > 100n * 10_000_000n) {
+    throw new Error("Channel deposit must be between 0.0000001 and 100 USDT0");
+  }
+  const refundWaitingPeriod = Number.isFinite(opts?.refundWaitingPeriod)
+    ? Math.max(10, Math.min(100_000, Math.floor(Number(opts!.refundWaitingPeriod))))
+    : 720;
+
+  const funderKp = Keypair.fromSecret(config.clientSecretKey);
+  const recipientKp = Keypair.fromSecret(config.facilitatorSecretKey);
+  const commitmentKp = Keypair.fromPublicKey(config.mppCommitmentPublicKey);
+  const server = new rpc.Server(config.rpcUrl);
+  const account = await server.getAccount(funderKp.publicKey());
+
+  const salt = crypto.randomBytes(32);
+  const constructorArgs: xdr.ScVal[] = [
+    new Address(usdt0ContractId).toScVal(),
+    new Address(funderKp.publicKey()).toScVal(),
+    nativeToScVal(Buffer.from(commitmentKp.rawPublicKey()), { type: "bytes" }),
+    new Address(recipientKp.publicKey()).toScVal(),
+    nativeToScVal(amountRaw, { type: "i128" }),
+    nativeToScVal(refundWaitingPeriod, { type: "u32" }),
+  ];
+
+  const tx = new TransactionBuilder(account, {
+    fee: DEFAULT_FEE,
+    networkPassphrase: config.networkPassphrase,
+  })
+    .addOperation(
+      Operation.createCustomContract({
+        address: new Address(funderKp.publicKey()),
+        wasmHash: Buffer.from(MPP_CHANNEL_WASM_HASH, "hex"),
+        salt,
+        constructorArgs,
+      })
+    )
+    .setTimeout(60)
+    .build();
+
+  const sim = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationError(sim)) {
+    throw new Error(`MPP channel deploy simulation failed: ${sim.error}`);
+  }
+
+  const assembled = rpc.assembleTransaction(tx, sim).build();
+  assembled.sign(funderKp);
+
+  const sent = await server.sendTransaction(assembled);
+  if (sent.status === "ERROR") {
+    throw new Error(`MPP channel deploy broadcast failed: ${sent.status}`);
+  }
+
+  let ledgerSequence = 0;
+  let newChannelId = "";
+  for (let i = 0; i < 25; i++) {
+    await new Promise((r) => setTimeout(r, 1500));
+    const status = await server.getTransaction(sent.hash);
+    if (status.status === "SUCCESS") {
+      ledgerSequence = status.ledger;
+      if (status.returnValue) {
+        newChannelId = String(scValToNative(status.returnValue));
+      }
+      break;
+    }
+    if (status.status === "FAILED") {
+      throw new Error(`MPP channel deploy failed on-chain: ${sent.hash}`);
+    }
+  }
+
+  if (!newChannelId || !StrKey.isValidContract(newChannelId)) {
+    throw new Error(`MPP channel deployed (tx ${sent.hash}) but failed to decode contract ID`);
+  }
+
+  const labUrl = `https://lab.stellar.org/r/testnet/contract/${newChannelId}`;
+
+  // Persist initial zeroed commitment row and register as a verified MPP facilitator.
+  await pool.query(
+    `INSERT INTO mpp_channel_commitments (channel_id, cumulative_raw, signature_hex, closed_tx_hash, updated_at)
+     VALUES ($1, 0, NULL, NULL, NOW())
+     ON CONFLICT (channel_id) DO NOTHING`,
+    [newChannelId]
+  );
+  await pool.query(
+    `INSERT INTO known_facilitators (address, label, protocol, source)
+     VALUES ($1, $2, 'MPP', $3)
+     ON CONFLICT (address) DO UPDATE SET
+       label = EXCLUDED.label,
+       protocol = EXCLUDED.protocol,
+       source = EXCLUDED.source`,
+    [newChannelId, "Schrödinger's Stash MPP One-Way Channel", labUrl]
+  );
+
+  // Switch live gateway to the new channel immediately.
+  config.mppChannelContractId = newChannelId;
+
+  return {
+    channelId: newChannelId,
+    txHash: sent.hash,
+    assetSymbol: "USDT0",
+    amountRaw: amountRaw.toString(),
+    amountDecimal: formatStroops(amountRaw),
+    refundWaitingPeriod,
+    ledgerSequence,
+    explorerUrl: `https://horizon-testnet.stellar.org/transactions/${sent.hash}`,
+    labUrl,
+    deployedAt: new Date().toISOString(),
   };
 }

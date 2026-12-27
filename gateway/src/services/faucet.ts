@@ -142,7 +142,7 @@ export async function maybeDripTestnetUsdt0(address: string): Promise<Usdt0Fauce
           previousBalance,
           amount: formatStroops(DRIP_AMOUNT_STROOPS),
           txHash: sent.hash,
-          explorerUrl: `https://stellar.expert/explorer/testnet/tx/${sent.hash}`,
+          explorerUrl: `https://horizon-testnet.stellar.org/transactions/${sent.hash}`,
         };
       }
       if (status.status === "FAILED") {
@@ -156,7 +156,7 @@ export async function maybeDripTestnetUsdt0(address: string): Promise<Usdt0Fauce
       previousBalance,
       amount: formatStroops(DRIP_AMOUNT_STROOPS),
       txHash: sent.hash,
-      explorerUrl: `https://stellar.expert/explorer/testnet/tx/${sent.hash}`,
+      explorerUrl: `https://horizon-testnet.stellar.org/transactions/${sent.hash}`,
     };
   } catch (err) {
     lastMintByAddress.delete(address);

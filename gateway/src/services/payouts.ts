@@ -385,6 +385,6 @@ export async function executeMldsaBatchOnChain(payouts: PayoutRecipientInput[]):
     minResourceFee: simulation.minResourceFee,
     mldsaVerified: true,
     status: "settled",
-    explorerUrl: `https://stellar.expert/explorer/testnet/tx/${sendRes.hash}`,
+    explorerUrl: `https://horizon-testnet.stellar.org/transactions/${sendRes.hash}`,
   };
 }

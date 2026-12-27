@@ -107,7 +107,8 @@ export default function PaywallPlaygroundPage() {
   const [selectedAsset, setSelectedAsset] = useState<SupportedAsset>("USDT0");
   const [agentSimMode, setAgentSimMode] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [paying, setPaying] = useState(false);
+  const [payingMethod, setPayingMethod] = useState<"varial" | "agent" | null>(null);
+  const paying = payingMethod !== null;
   const [challenge, setChallenge] = useState<ChallengeInfo | null>(null);
   const [settlement, setSettlement] = useState<{
     status: number;
@@ -182,7 +183,7 @@ export default function PaywallPlaygroundPage() {
 
   async function payWithBrowserWallet() {
     if (!challenge || !walletAddress) return;
-    setPaying(true);
+    setPayingMethod("varial");
     setError(null);
     try {
       const prepRes = await fetch(`${GATEWAY_URL}/api/v1/playground/prepare-tx`, {
@@ -240,13 +241,13 @@ export default function PaywallPlaygroundPage() {
     } catch (err) {
       setError((err as Error).message);
     } finally {
-      setPaying(false);
+      setPayingMethod(null);
     }
   }
 
   async function payWithAgentSimulation() {
     if (!challenge) return;
-    setPaying(true);
+    setPayingMethod("agent");
     setError(null);
     try {
       const signRes = await fetch(`${GATEWAY_URL}/api/v1/playground/sign`, {
@@ -262,7 +263,7 @@ export default function PaywallPlaygroundPage() {
     } catch (err) {
       setError((err as Error).message);
     } finally {
-      setPaying(false);
+      setPayingMethod(null);
     }
   }
 
@@ -507,7 +508,7 @@ export default function PaywallPlaygroundPage() {
                   onClick={() => void payWithBrowserWallet()}
                   disabled={paying}
                 >
-                  {paying ? <Loader2 className="spinner" size={14} /> : <Wallet size={14} />}
+                  {payingMethod === "varial" ? <Loader2 className="spinner" size={14} /> : <Wallet size={14} />}
                   Pay with Varial ({selectedAsset})
                 </button>
               ) : null}
@@ -519,7 +520,7 @@ export default function PaywallPlaygroundPage() {
                   onClick={() => void payWithAgentSimulation()}
                   disabled={paying}
                 >
-                  {paying ? <Loader2 className="spinner" size={14} /> : <Bot size={14} />}
+                  {payingMethod === "agent" ? <Loader2 className="spinner" size={14} /> : <Bot size={14} />}
                   Agent Sim Sign &amp; Pay ({selectedAsset})
                 </button>
               ) : null}

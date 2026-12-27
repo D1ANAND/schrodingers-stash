@@ -1,6 +1,6 @@
 {
   "name": "schrodingers-stash-sdk",
-  "version": "0.1.1",
+  "version": "0.1.3",
   "description": "TypeScript SDK for Schrödinger's Stash: x402 multi-stablecoin paywalls, Stellar MPP pay-per-token streaming channels, CAP-84 muxed vaults, ML-DSA-65 post-quantum payouts, and chain-wide indexing.",
   "license": "MIT",
   "type": "module",
@@ -54,8 +54,5 @@
   },
   "engines": {
     "node": ">=18"
-  },
-  "dependencies": {
-    "schrodingers-stash": "file:../.."
   }
 }

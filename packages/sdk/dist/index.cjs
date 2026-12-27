@@ -203,6 +203,17 @@ var SchrodingersStashClient = class {
       headers: { "Content-Type": "application/json" }
     });
   }
+  /**
+   * Deploy and fund a brand-new Stellar Testnet `one-way-channel` contract and
+   * switch the gateway to it immediately (useful after closing a previous channel).
+   */
+  async deployNewChannel(params) {
+    return this.requestJson(`${this.gatewayUrl}/api/v1/mpp/channel/deploy`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params ?? {})
+    });
+  }
   // ---------------------------------------------------------------------------
   // 3. CAP-84 Omnibus Vault
   // ---------------------------------------------------------------------------

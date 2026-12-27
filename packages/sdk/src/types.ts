@@ -124,6 +124,26 @@ export interface CloseChannelResult {
   closedAt: string;
 }
 
+export interface DeployChannelParams {
+  /** Initial deposit in decimal USDT0 (default `"5.0000000"`, max `"100"`). */
+  amountDecimal?: string;
+  /** Refund waiting period in ledgers (default `720`). */
+  refundWaitingPeriod?: number;
+}
+
+export interface DeployChannelResult {
+  channelId: string;
+  txHash: string;
+  assetSymbol: string;
+  amountRaw: string;
+  amountDecimal: string;
+  refundWaitingPeriod: number;
+  ledgerSequence: number;
+  explorerUrl: string;
+  labUrl: string;
+  deployedAt: string;
+}
+
 export interface AgentRecord {
   alias: string;
   subId: string;

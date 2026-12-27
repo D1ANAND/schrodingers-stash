@@ -116,6 +116,24 @@ interface CloseChannelResult {
     labUrl: string;
     closedAt: string;
 }
+interface DeployChannelParams {
+    /** Initial deposit in decimal USDT0 (default `"5.0000000"`, max `"100"`). */
+    amountDecimal?: string;
+    /** Refund waiting period in ledgers (default `720`). */
+    refundWaitingPeriod?: number;
+}
+interface DeployChannelResult {
+    channelId: string;
+    txHash: string;
+    assetSymbol: string;
+    amountRaw: string;
+    amountDecimal: string;
+    refundWaitingPeriod: number;
+    ledgerSequence: number;
+    explorerUrl: string;
+    labUrl: string;
+    deployedAt: string;
+}
 interface AgentRecord {
     alias: string;
     subId: string;
@@ -316,6 +334,11 @@ declare class SchrodingersStashClient {
     streamInference(params: StreamInferenceParams): Promise<StreamInferenceResult>;
     /** Close the MPP channel on-chain using the latest verified cumulative commitment. */
     closeChannel(): Promise<CloseChannelResult>;
+    /**
+     * Deploy and fund a brand-new Stellar Testnet `one-way-channel` contract and
+     * switch the gateway to it immediately (useful after closing a previous channel).
+     */
+    deployNewChannel(params?: DeployChannelParams): Promise<DeployChannelResult>;
     /** Read live pooled balances, liabilities, contract IDs, and batch nonce from `vault_mux`. */
     getVaultSummary(): Promise<VaultSummary>;
     /** List all registered tenant/AI agents and their isolated on-chain virtual balances. */
@@ -351,4 +374,4 @@ declare class SchrodingersStashClient {
     }): Promise<Usdt0FaucetResult>;
 }
 
-export { type AgentRecord, type BatchExecutionResult, type CloseChannelResult, type ConfidenceTier, type FacilitatorRecord, type IndexedTransaction, type IndexerStats, type MppChannelState, type MppStreamChunk, type PayAndInferParams, type PayAndInferResult, type PayoutItem, type PreparedX402Tx, type ProtocolType, SchrodingersStashClient, type SchrodingersStashClientOptions, SchrodingersStashError, type StreamInferenceParams, type StreamInferenceResult, type SubscribeOptions, type SupportedAsset, type TransactionFilters, type TwoPassSimulationResult, type Usdt0FaucetResult, type VaultSummary, type WalletHealthReport, type WebSocketLike, type X402Challenge };
+export { type AgentRecord, type BatchExecutionResult, type CloseChannelResult, type ConfidenceTier, type DeployChannelParams, type DeployChannelResult, type FacilitatorRecord, type IndexedTransaction, type IndexerStats, type MppChannelState, type MppStreamChunk, type PayAndInferParams, type PayAndInferResult, type PayoutItem, type PreparedX402Tx, type ProtocolType, SchrodingersStashClient, type SchrodingersStashClientOptions, SchrodingersStashError, type StreamInferenceParams, type StreamInferenceResult, type SubscribeOptions, type SupportedAsset, type TransactionFilters, type TwoPassSimulationResult, type Usdt0FaucetResult, type VaultSummary, type WalletHealthReport, type WebSocketLike, type X402Challenge };

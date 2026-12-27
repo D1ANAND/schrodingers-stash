@@ -74,6 +74,19 @@ interface CloseChannelResult {
   closedAt: string;
 }
 
+interface DeployChannelResult {
+  channelId: string;
+  txHash: string;
+  assetSymbol: string;
+  amountRaw: string;
+  amountDecimal: string;
+  refundWaitingPeriod: number;
+  ledgerSequence: number;
+  explorerUrl: string;
+  labUrl: string;
+  deployedAt: string;
+}
+
 function formatStroops(raw: bigint): string {
   const negative = raw < BigInt(0);
   const abs = negative ? -raw : raw;
@@ -90,6 +103,7 @@ export function MppStreamPanel() {
   const [channelError, setChannelError] = useState<string | null>(null);
   const [streaming, setStreaming] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [deploying, setDeploying] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [visibleText, setVisibleText] = useState("");
   const [tokensGenerated, setTokensGenerated] = useState(0);
@@ -97,6 +111,7 @@ export function MppStreamPanel() {
   const [latestSig, setLatestSig] = useState<string | null>(null);
   const [chunks, setChunks] = useState<MppStreamChunk[]>([]);
   const [closeReceipt, setCloseReceipt] = useState<CloseChannelResult | null>(null);
+  const [deployReceipt, setDeployReceipt] = useState<DeployChannelResult | null>(null);
 
   const loadChannel = useCallback(async () => {
     setLoadingChannel(true);
@@ -171,11 +186,40 @@ export function MppStreamPanel() {
         throw new Error(data.error || `Channel close failed (${res.status})`);
       }
       setCloseReceipt(data as CloseChannelResult);
+      setDeployReceipt(null);
       await loadChannel();
     } catch (err) {
       setActionError((err as Error).message);
     } finally {
       setClosing(false);
+    }
+  }
+
+  async function handleDeployNewChannel() {
+    setDeploying(true);
+    setActionError(null);
+    try {
+      const res = await fetch(`${GATEWAY_URL}/api/v1/mpp/channel/deploy`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ amountDecimal: "5.0000000", refundWaitingPeriod: 720 }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || `Channel deploy failed (${res.status})`);
+      }
+      setDeployReceipt(data as DeployChannelResult);
+      setCloseReceipt(null);
+      setVisibleText("");
+      setTokensGenerated(0);
+      setChunks([]);
+      setLatestSig(null);
+      setCumulativeDecimal("0.0000000");
+      await loadChannel();
+    } catch (err) {
+      setActionError((err as Error).message);
+    } finally {
+      setDeploying(false);
     }
   }
 
@@ -317,6 +361,7 @@ export function MppStreamPanel() {
                 disabled={
                   closing ||
                   streaming ||
+                  deploying ||
                   isClosed ||
                   !channel ||
                   BigInt(channel.latestCumulativeRaw || "0") <= BigInt(0)
@@ -326,7 +371,32 @@ export function MppStreamPanel() {
                 {closing ? <Loader2 className="spinner" size={14} /> : <LockKeyhole size={14} />}
                 Close &amp; Settle Channel On-Chain
               </button>
+
+              {isClosed ? (
+                <button
+                  type="button"
+                  className="button primary full"
+                  disabled={deploying || streaming || closing}
+                  onClick={() => void handleDeployNewChannel()}
+                >
+                  {deploying ? <Loader2 className="spinner" size={14} /> : <Sparkles size={14} />}
+                  {deploying ? "Deploying New Channel on Testnet…" : "Deploy New Channel (5 USDT0)"}
+                </button>
+              ) : null}
             </div>
+
+            {deployReceipt ? (
+              <div className="inset-panel space-y-2 mt-4">
+                <div className="flex items-center gap-2 text-[11px] font-bold text-foreground">
+                  <CheckCircle2 size={14} />
+                  New MPP Channel Deployed ({deployReceipt.amountDecimal} {deployReceipt.assetSymbol})
+                </div>
+                <div className="mono text-[10px] text-muted-foreground">
+                  {truncateMid(deployReceipt.channelId, 10, 6)} · ledger #{deployReceipt.ledgerSequence}
+                </div>
+                <ReceiptLinks txHash={deployReceipt.txHash} contractId={deployReceipt.channelId} lab />
+              </div>
+            ) : null}
 
             {actionError ? <p className="notice error">{actionError}</p> : null}
 

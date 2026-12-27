@@ -199,7 +199,7 @@ export default function PayoutConsolePage() {
           status: data.status || "settled",
           explorerUrl:
             data.explorerUrl ||
-            (data.txHash ? `https://stellar.expert/explorer/testnet/tx/${data.txHash}` : undefined),
+            (data.txHash ? `https://horizon-testnet.stellar.org/transactions/${data.txHash}` : undefined),
           timestamp: new Date().toISOString(),
         },
         ...prev,

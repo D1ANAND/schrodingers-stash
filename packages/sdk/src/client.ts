@@ -2,6 +2,8 @@ import type {
   AgentRecord,
   BatchExecutionResult,
   CloseChannelResult,
+  DeployChannelParams,
+  DeployChannelResult,
   FacilitatorRecord,
   IndexedTransaction,
   IndexerStats,
@@ -241,6 +243,18 @@ export class SchrodingersStashClient {
     return this.requestJson<CloseChannelResult>(`${this.gatewayUrl}/api/v1/mpp/close`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  /**
+   * Deploy and fund a brand-new Stellar Testnet `one-way-channel` contract and
+   * switch the gateway to it immediately (useful after closing a previous channel).
+   */
+  async deployNewChannel(params?: DeployChannelParams): Promise<DeployChannelResult> {
+    return this.requestJson<DeployChannelResult>(`${this.gatewayUrl}/api/v1/mpp/channel/deploy`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params ?? {}),
     });
   }
 

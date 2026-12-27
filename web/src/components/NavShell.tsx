@@ -135,7 +135,7 @@ export function NavShell({ children }: { children: ReactNode }) {
                 rel="noreferrer"
                 className="underline font-semibold inline-flex items-center gap-1"
               >
-                View on Stellar Expert <ArrowUpRight size={11} />
+                View on Horizon Testnet <ArrowUpRight size={11} />
               </a>
             ) : null}
           </span>
