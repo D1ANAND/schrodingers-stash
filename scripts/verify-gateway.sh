@@ -154,4 +154,17 @@ else
   echo "SKIP: MPP channel status is $MPP_STATUS_VAL (not open)"
 fi
 
+echo "==> [verify-gateway] Smoke test 7: Read-only POST /api/v1/vault/prepare-deposit (Varial transfer relay)"
+DEP_JSON=$(curl -sf -X POST http://127.0.0.1:3001/api/v1/vault/prepare-deposit \
+  -H "Content-Type: application/json" \
+  -d '{"from":"GAO7C5SFFPQSJQCHE45A4I2IXN2OALI6GRVFWWRPAETF3VZKSJAG5PV3","muxedAddress":"WDYA7674ZFUVOA3TAOJTBK5A3QHILLTM2UDPWKGEA75KIMA25KR2CAAAAAAAAAAD5AAPI","asset":"USDT0","amount":"1.00"}')
+echo "$DEP_JSON" | node -e "
+  const d = JSON.parse(require('fs').readFileSync(0,'utf8'));
+  if (d.mode !== 'varial-transfer-relay' || !d.unsignedTxXdr || !(d.validUntilLedgerSeq > 0)) {
+    console.error('FAIL: unexpected prepare-deposit response', d);
+    process.exit(1);
+  }
+  console.log('PASS: /api/v1/vault/prepare-deposit mode=' + d.mode + ' relay=' + d.relayAddress);
+"
+
 echo "==> [verify-gateway] All gateway checks passed."

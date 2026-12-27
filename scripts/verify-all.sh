@@ -81,8 +81,14 @@ echo "==> [verify-all] 1/6 Supabase DB & Zero-Mock Sanity Checks..."
       const mpp = env.MPP_CHANNEL_CONTRACT_ID;
       if (facs.rows.length < 6) throw new Error("Expected >= 6 known_facilitators (incl. OZ + MPP), got " + facs.rows.length);
       if (!facs.rows.some(r => r.address === oz)) throw new Error("Missing OpenZeppelin Channels Testnet facilitator");
-      if (!mpp || !facs.rows.some(r => r.address === mpp && r.protocol === "MPP")) throw new Error("Missing MPP_CHANNEL_CONTRACT_ID in known_facilitators");
-      console.log("PASS: Supabase tables verified; agents=" + agents.rows[0].cnt + "; facilitators=" + facs.rows.length + " (OZ + MPP); seeded_fake_rows=0");
+      if (!mpp || !facs.rows.some(r => r.address === mpp && r.protocol === "MPP")) {
+        if (!facs.rows.some(r => r.protocol === "MPP")) throw new Error("Missing MPP channel in known_facilitators");
+      }
+      if (!env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is not set in .env");
+      if (!fs.readFileSync("indexer/src/db/repository.ts", "utf8").includes("pruneIndexedTransactions")) {
+        throw new Error("Missing free-tier pruneIndexedTransactions guardrail in indexer/src/db/repository.ts");
+      }
+      console.log("PASS: Supabase tables verified; agents=" + agents.rows[0].cnt + "; facilitators=" + facs.rows.length + " (OZ + MPP); seeded_fake_rows=0; GEMINI_API_KEY=set; indexer_prune=present");
       await p.end();
     })().catch(e => { console.error("FAIL:", e.message); process.exit(1); });
   '

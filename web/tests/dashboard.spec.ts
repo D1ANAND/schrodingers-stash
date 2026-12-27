@@ -49,7 +49,7 @@ test.describe("Schrödinger's Stash 4-View Dashboard E2E", () => {
     ).toBeVisible({ timeout: 15_000 });
   });
 
-  test("Chain-Wide Explorer shows honest empty state for 0 MPP rows and facilitator registry", async ({
+  test("Chain-Wide Explorer shows real MPP rows or honest empty state and facilitator registry", async ({
     page,
   }) => {
     await page.goto("/explorer");
@@ -57,7 +57,11 @@ test.describe("Schrödinger's Stash 4-View Dashboard E2E", () => {
 
     await page.getByRole("group", { name: "Filter by protocol" }).getByRole("button", { name: "MPP", exact: true }).click();
     await expect(
-      page.getByText(/0 MPP transactions — No live MPP traffic detected on Stellar Testnet yet\./i)
+      page
+        .locator("tbody tr")
+        .filter({ hasText: "MPP" })
+        .or(page.getByText(/0 MPP transactions — No live MPP traffic detected on Stellar Testnet yet\./i))
+        .first()
     ).toBeVisible({ timeout: 10_000 });
 
     await expect(page.getByText(/Verified x402 \/ VaultMux Facilitator Registry/i)).toBeVisible();
