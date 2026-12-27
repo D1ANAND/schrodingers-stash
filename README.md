@@ -65,12 +65,12 @@ flowchart LR
 
 | Action | Proof Link |
 | :--- | :--- |
-| **`deposit_muxed` (`sub_id = 1001`, `100 USDT0`)** | [Stellar Expert](https://stellar.expert/explorer/testnet/tx/52132555f464661880d1bf1f725637f1a7dcea58e1d144cb4043ca40aa2d998b) |
-| **`deposit_muxed` (`sub_id = 1002`, `100 USDT0`)** | [Stellar Expert](https://stellar.expert/explorer/testnet/tx/eb93b0514ddf953e4ec919fc959ba91b5e2094e15708dc8586e22f02e9167891) |
-| **`deposit_muxed` (`sub_id = 1003`, `100 USDT0`)** | [Stellar Expert](https://stellar.expert/explorer/testnet/tx/82ed652be465dd7adeeb05858e524cfdd8997f0a70b40dd57dd445bef948643a) |
-| **Two-Pass ML-DSA-65 `execute_batch_payout` (ledger `#6456242`, 3 recipients, `5,261 B` PQ payload)** | [Stellar Expert](https://stellar.expert/explorer/testnet/tx/8b2731237e643552533dbe6b56dafe2a4b496b68b21dec60d993b169e1862581) |
-| **On-chain `@x402/stellar` settlement (`0.10 USDT0`)** | [Stellar Expert](https://stellar.expert/explorer/testnet/tx/8ad389676a9fd101c1ec9beeb90713e9526c02680b4299146cde6696c36ae803) |
-| **MPP `one-way-channel` deploy & fund (`5.0000000 USDT0`)** | [Stellar Expert](https://stellar.expert/explorer/testnet/tx/54e0d2959c2b66e7cba4e5a51da7d13ff74e6b52b40cb218bf43b3a17977ca6c) |
+| **`deposit_muxed` (`sub_id = 1001`, `100 USDT0`)** | [Horizon Testnet](https://horizon-testnet.stellar.org/transactions/52132555f464661880d1bf1f725637f1a7dcea58e1d144cb4043ca40aa2d998b) |
+| **`deposit_muxed` (`sub_id = 1002`, `100 USDT0`)** | [Horizon Testnet](https://horizon-testnet.stellar.org/transactions/eb93b0514ddf953e4ec919fc959ba91b5e2094e15708dc8586e22f02e9167891) |
+| **`deposit_muxed` (`sub_id = 1003`, `100 USDT0`)** | [Horizon Testnet](https://horizon-testnet.stellar.org/transactions/82ed652be465dd7adeeb05858e524cfdd8997f0a70b40dd57dd445bef948643a) |
+| **Two-Pass ML-DSA-65 `execute_batch_payout` (ledger `#6456242`, 3 recipients, `5,261 B` PQ payload)** | [Horizon Testnet](https://horizon-testnet.stellar.org/transactions/8b2731237e643552533dbe6b56dafe2a4b496b68b21dec60d993b169e1862581) |
+| **On-chain `@x402/stellar` settlement (`0.10 USDT0`)** | [Horizon Testnet](https://horizon-testnet.stellar.org/transactions/8ad389676a9fd101c1ec9beeb90713e9526c02680b4299146cde6696c36ae803) |
+| **MPP `one-way-channel` deploy & fund (`5.0000000 USDT0`)** | [Horizon Testnet](https://horizon-testnet.stellar.org/transactions/54e0d2959c2b66e7cba4e5a51da7d13ff74e6b52b40cb218bf43b3a17977ca6c) |
 
 ---
 
