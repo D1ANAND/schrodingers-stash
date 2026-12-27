@@ -219,3 +219,58 @@ export async function saveCursor(key: string, lastLedger: number, lastCursor: st
     [key, lastLedger, lastCursor]
   );
 }
+
+/**
+ * Enforce free-tier database limits on `indexed_transactions`:
+ *  1. Delete `heuristic` rows older than `retentionDays` (keeps verified VaultMux/MPP/x402 longer).
+ *  2. If total rows still exceed `maxRows`, delete oldest `heuristic` rows first,
+ *     then oldest rows overall until strictly at or below `maxRows`.
+ */
+export async function pruneIndexedTransactions(opts: {
+  maxRows: number;
+  retentionDays: number;
+}): Promise<number> {
+  let deleted = 0;
+
+  // 1. Age-based cleanup for heuristic (noisy) transfers only.
+  const aged = await pool.query(
+    `DELETE FROM indexed_transactions
+     WHERE confidence = 'heuristic'
+       AND ledger_closed_at < NOW() - ($1::int * INTERVAL '1 day')`,
+    [opts.retentionDays]
+  );
+  deleted += aged.rowCount ?? 0;
+
+  // 2. Hard row cap so Supabase Free Tier (500 MB) can never be exceeded.
+  const countRes = await pool.query(`SELECT COUNT(*)::int AS cnt FROM indexed_transactions`);
+  let overflow = (countRes.rows[0]?.cnt ?? 0) - opts.maxRows;
+  if (overflow > 0) {
+    const pruneHeu = await pool.query(
+      `DELETE FROM indexed_transactions
+       WHERE id IN (
+         SELECT id FROM indexed_transactions
+         WHERE confidence = 'heuristic'
+         ORDER BY ledger_sequence ASC, id ASC
+         LIMIT $1
+       )`,
+      [overflow]
+    );
+    const removedHeu = pruneHeu.rowCount ?? 0;
+    deleted += removedHeu;
+    overflow -= removedHeu;
+  }
+  if (overflow > 0) {
+    const pruneOldest = await pool.query(
+      `DELETE FROM indexed_transactions
+       WHERE id IN (
+         SELECT id FROM indexed_transactions
+         ORDER BY ledger_sequence ASC, id ASC
+         LIMIT $1
+       )`,
+      [overflow]
+    );
+    deleted += pruneOldest.rowCount ?? 0;
+  }
+
+  return deleted;
+}

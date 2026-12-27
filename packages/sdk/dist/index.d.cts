@@ -159,6 +159,32 @@ interface VaultSummary {
         decimals: number;
     }>;
 }
+interface PrepareDepositParams {
+    from: string;
+    muxedAddress: string;
+    asset: SupportedAsset;
+    amount: string;
+}
+interface PreparedDepositTx {
+    unsignedTxXdr: string;
+    validUntilLedgerSeq: number;
+    networkPassphrase: string;
+    relayAddress: string;
+    mode: "varial-transfer-relay";
+}
+interface SubmitDepositParams {
+    signedXdr: string;
+    muxedAddress: string;
+    asset: SupportedAsset;
+    amount: string;
+}
+interface SubmitDepositResult {
+    txHash: string;
+    transferTxHash: string;
+    ledgerSequence: number;
+    explorerUrl: string;
+    transferExplorerUrl: string;
+}
 interface PayoutItem {
     recipient: string;
     asset: SupportedAsset;
@@ -347,6 +373,10 @@ declare class SchrodingersStashClient {
     provisionAgent(params: {
         alias: string;
     }): Promise<AgentRecord>;
+    /** Build & simulate an unsigned `vault_mux.deposit_muxed` transaction for wallet signing. */
+    prepareDepositMuxed(params: PrepareDepositParams): Promise<PreparedDepositTx>;
+    /** Submit a signed deposit transfer XDR and relay `deposit_muxed` onto Stellar Testnet. */
+    submitDepositMuxed(params: SubmitDepositParams): Promise<SubmitDepositResult>;
     /** Perform a free two-pass Soroban RPC simulation for an ML-DSA-65 authorized batch (1-10 items). */
     simulateBatchPayout(payouts: PayoutItem[]): Promise<TwoPassSimulationResult>;
     /** Sign with ML-DSA-65 and submit a live batch payout transaction on Stellar Testnet. */
@@ -374,4 +404,4 @@ declare class SchrodingersStashClient {
     }): Promise<Usdt0FaucetResult>;
 }
 
-export { type AgentRecord, type BatchExecutionResult, type CloseChannelResult, type ConfidenceTier, type DeployChannelParams, type DeployChannelResult, type FacilitatorRecord, type IndexedTransaction, type IndexerStats, type MppChannelState, type MppStreamChunk, type PayAndInferParams, type PayAndInferResult, type PayoutItem, type PreparedX402Tx, type ProtocolType, SchrodingersStashClient, type SchrodingersStashClientOptions, SchrodingersStashError, type StreamInferenceParams, type StreamInferenceResult, type SubscribeOptions, type SupportedAsset, type TransactionFilters, type TwoPassSimulationResult, type Usdt0FaucetResult, type VaultSummary, type WalletHealthReport, type WebSocketLike, type X402Challenge };
+export { type AgentRecord, type BatchExecutionResult, type CloseChannelResult, type ConfidenceTier, type DeployChannelParams, type DeployChannelResult, type FacilitatorRecord, type IndexedTransaction, type IndexerStats, type MppChannelState, type MppStreamChunk, type PayAndInferParams, type PayAndInferResult, type PayoutItem, type PrepareDepositParams, type PreparedDepositTx, type PreparedX402Tx, type ProtocolType, SchrodingersStashClient, type SchrodingersStashClientOptions, SchrodingersStashError, type StreamInferenceParams, type StreamInferenceResult, type SubmitDepositParams, type SubmitDepositResult, type SubscribeOptions, type SupportedAsset, type TransactionFilters, type TwoPassSimulationResult, type Usdt0FaucetResult, type VaultSummary, type WalletHealthReport, type WebSocketLike, type X402Challenge };

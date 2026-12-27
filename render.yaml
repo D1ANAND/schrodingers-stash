@@ -40,6 +40,14 @@ services:
         sync: false
       - key: DATABASE_URL
         sync: false
+      - key: INDEXER_POLL_INTERVAL_MS
+        value: "30000"
+      - key: INDEXER_VERIFIED_ONLY
+        value: "true"
+      - key: INDEXER_MAX_ROWS
+        value: "5000"
+      - key: INDEXER_RETENTION_DAYS
+        value: "30"
 
   - type: web
     name: schrodingers-stash-gateway
@@ -103,7 +111,7 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
-        value: gemini-2.5-flash
+        value: gemini-3.5-flash-lite
       - key: DATABASE_URL
         sync: false
       - key: INDEXER_URL

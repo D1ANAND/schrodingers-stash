@@ -209,6 +209,22 @@ var SchrodingersStashClient = class {
       body: JSON.stringify(params)
     });
   }
+  /** Build & simulate an unsigned `vault_mux.deposit_muxed` transaction for wallet signing. */
+  async prepareDepositMuxed(params) {
+    return this.requestJson(`${this.gatewayUrl}/api/v1/vault/prepare-deposit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params)
+    });
+  }
+  /** Submit a signed deposit transfer XDR and relay `deposit_muxed` onto Stellar Testnet. */
+  async submitDepositMuxed(params) {
+    return this.requestJson(`${this.gatewayUrl}/api/v1/vault/submit-deposit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params)
+    });
+  }
   // ---------------------------------------------------------------------------
   // 4. Post-Quantum ML-DSA-65 Batch Payouts
   // ---------------------------------------------------------------------------

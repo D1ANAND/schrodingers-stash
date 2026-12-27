@@ -4,6 +4,7 @@ import {
   Address,
   Contract,
   Keypair,
+  SorobanDataBuilder,
   StrKey,
   TransactionBuilder,
   hash,
@@ -304,7 +305,21 @@ export async function simulateTwoPassMldsaBatch(
   const pass2Res = pass2Sim.transactionData.build().resources;
   const pass2Cpu = Number(pass2Res.instructions);
   const pass2Mem = Number(pass2Res.diskReadBytes) + Number(pass2Res.writeBytes);
-  const assembledTx = rpc.assembleTransaction(pass2UnsignedTx, pass2Sim).build();
+
+  // Add Soroban resource headroom so persistent quarantine writes / TTL bumps never trip
+  // `resource_limit_exceeded` (e.g., tx 38ba2006 needed 2,204 writeBytes vs 1,980 simulated).
+  const paddedWriteBytes = Number(pass2Res.writeBytes) + 2048;
+  const paddedCpu = Number(pass2Res.instructions) + 500_000;
+  const paddedResourceFee = BigInt(pass2Sim.minResourceFee) + 50_000n;
+  const paddedData = new SorobanDataBuilder(pass2Sim.transactionData.build())
+    .setResources(paddedCpu, Number(pass2Res.diskReadBytes), paddedWriteBytes)
+    .setResourceFee(paddedResourceFee.toString());
+  const paddedSim = {
+    ...pass2Sim,
+    transactionData: paddedData,
+    minResourceFee: paddedResourceFee.toString(),
+  };
+  const assembledTx = rpc.assembleTransaction(pass2UnsignedTx, paddedSim).build();
 
   const totalPqBytes = pqKeys.publicKey.length + mldsaSigBytes;
   return {

@@ -13,7 +13,11 @@ import {
   LockKeyhole,
   Plus,
   ShieldCheck,
+  Wallet,
 } from "lucide-react";
+import * as varialSdk from "@stellar/varial-sdk";
+import { authorizeEntry, Transaction, xdr } from "@stellar/stellar-sdk";
+import { useWallet } from "@/components/WalletProvider";
 import {
   GATEWAY_URL,
   INDEXER_URL,
@@ -34,6 +38,7 @@ import {
   PageHeading,
   Panel,
   PanelHeading,
+  ReceiptLinks,
   SUPPORTED_ASSETS,
 } from "@/components/console/ui";
 
@@ -45,6 +50,7 @@ function formatStroopsBigInt(raw: bigint): string {
 }
 
 export default function VaultDashboardPage() {
+  const { walletAddress, connectWallet } = useWallet();
   const [summary, setSummary] = useState<VaultSummary | null>(null);
   const [agents, setAgents] = useState<AgentRecord[]>([]);
   const [x402Inflows, setX402Inflows] = useState<Record<SupportedAsset, string>>({
@@ -58,6 +64,16 @@ export default function VaultDashboardPage() {
   const [depositAmount, setDepositAmount] = useState<string>("10.0000000");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [newAlias, setNewAlias] = useState("");
+  const [depositing, setDepositing] = useState(false);
+  const [depositStep, setDepositStep] = useState<string>("");
+  const [depositError, setDepositError] = useState<string | null>(null);
+  const [depositReceipt, setDepositReceipt] = useState<{
+    txHash: string;
+    transferTxHash?: string;
+    ledgerSequence: number;
+    amount: string;
+    asset: SupportedAsset;
+  } | null>(null);
   const [creating, setCreating] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -280,6 +296,12 @@ export default function VaultDashboardPage() {
           </div>
           <div className="flex items-center justify-between text-[9px] text-muted-foreground mt-1">
             <span>pq_controller: {truncateMid(pqContractId, 6, 4)}</span>
+            <p className="helper">
+              Varial signs a flat <span className="mono">token.transfer</span> (workaround for
+              Varial&apos;s current CAP-84 <span className="mono">W...</span> preview limitation);
+              the gateway immediately relays <span className="mono">deposit_muxed</span> into the
+              selected sub-account on Testnet.
+            </p>
             <a
               href={`https://lab.stellar.org/r/testnet/contract/${vaultContractId}`}
               target="_blank"
@@ -455,19 +477,152 @@ export default function VaultDashboardPage() {
               </div>
             ) : null}
 
+            <button
+              type="button"
+              className="button primary full"
+              disabled={depositing || !selectedAgent}
+              onClick={async () => {
+                if (!walletAddress) {
+                  await connectWallet();
+                  return;
+                }
+                if (!selectedAgent) return;
+                setDepositing(true);
+                setDepositStep("Preparing transaction…");
+                setDepositError(null);
+                try {
+                  const prepRes = await fetch(`${GATEWAY_URL}/api/v1/vault/prepare-deposit`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      from: walletAddress,
+                      muxedAddress: selectedAgent.muxedAddress,
+                      asset: selectedAsset,
+                      amount: depositAmount,
+                    }),
+                  });
+                  const prepData = await prepRes.json();
+                  if (!prepRes.ok) {
+                    throw new Error(prepData.error || "Failed to prepare deposit_muxed");
+                  }
+                  const { unsignedTxXdr, validUntilLedgerSeq, networkPassphrase } = prepData as {
+                    unsignedTxXdr: string;
+                    validUntilLedgerSeq: number;
+                    networkPassphrase: string;
+                  };
+                  const tx = new Transaction(unsignedTxXdr, networkPassphrase);
+                  const op = tx.operations[0];
+                  if (!op || op.type !== "invokeHostFunction" || !op.auth || op.auth.length === 0) {
+                    throw new Error("Simulated deposit_muxed transaction has no auth entry to sign");
+                  }
+                  setDepositStep("Waiting for Varial signature…");
+                  op.auth[0] = await authorizeEntry(
+                    op.auth[0],
+                    async (preimage: xdr.HashIdPreimage) => {
+                      const signed = await Promise.race([
+                        varialSdk.signAuthEntry(preimage.toXDR("base64"), {
+                          networkPassphrase,
+                          address: walletAddress,
+                        }),
+                        new Promise<never>((_, reject) =>
+                          setTimeout(
+                            () =>
+                              reject(
+                                new Error(
+                                  "Varial did not respond within 30s — check if the Varial extension is unlocked and reload the tab."
+                                )
+                              ),
+                            30_000
+                          )
+                        ),
+                      ]);
+                      if (signed.error || !signed.signedAuthEntry) {
+                        const msg =
+                          typeof signed.error === "string"
+                            ? signed.error
+                            : signed.error?.message || "Varial auth entry signing cancelled";
+                        throw new Error(msg);
+                      }
+                      return Buffer.from(signed.signedAuthEntry, "base64");
+                    },
+                    validUntilLedgerSeq,
+                    networkPassphrase
+                  );
+                  setDepositStep("Confirming transfer & vault deposit…");
+                  const subRes = await fetch(`${GATEWAY_URL}/api/v1/vault/submit-deposit`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      signedXdr: tx.toXDR(),
+                      muxedAddress: selectedAgent.muxedAddress,
+                      asset: selectedAsset,
+                      amount: depositAmount,
+                    }),
+                  });
+                  const subData = await subRes.json();
+                  if (!subRes.ok) {
+                    throw new Error(subData.error || "Failed to submit deposit_muxed");
+                  }
+                  setDepositReceipt({
+                    txHash: subData.txHash,
+                    transferTxHash: subData.transferTxHash,
+                    ledgerSequence: subData.ledgerSequence,
+                    amount: depositAmount,
+                    asset: selectedAsset,
+                  });
+                  await refresh();
+                } catch (err) {
+                  console.error("[vault-deposit]", err);
+                  setDepositError((err as Error).message);
+                } finally {
+                  setDepositing(false);
+                  setDepositStep("");
+                }
+              }}
+            >
+              {depositing ? <Loader2 size={14} className="spinner" /> : <Wallet size={14} />}
+              {!walletAddress
+                ? "Connect Varial to Deposit"
+                : depositing
+                  ? depositStep || "Signing & Submitting…"
+                  : `Deposit ${depositAmount} ${selectedAsset} via Varial`}
+            </button>
+
+            {depositError ? <p className="notice error">{depositError}</p> : null}
+
+            {depositReceipt ? (
+              <div className="inset-panel space-y-2">
+                <div className="flex items-center gap-2 text-[11px] font-bold text-foreground">
+                  <CheckCircle2 size={14} />
+                  Deposited {depositReceipt.amount} {depositReceipt.asset}
+                </div>
+                <div className="mono text-[10px] text-muted-foreground">
+                  deposit_muxed: {truncateMid(depositReceipt.txHash, 10, 8)} · ledger #{depositReceipt.ledgerSequence}
+                  {depositReceipt.transferTxHash ? (
+                    <>
+                      <br />
+                      transfer tx: {truncateMid(depositReceipt.transferTxHash, 10, 8)}
+                    </>
+                  ) : null}
+                </div>
+                <ReceiptLinks txHash={depositReceipt.txHash} contractId={vaultContractId} lab />
+              </div>
+            ) : null}
+
+            <p className="helper">
+              Varial signs a flat <span className="mono">token.transfer</span> (workaround for
+              Varial&apos;s current CAP-84 <span className="mono">W...</span> preview limitation);
+              the gateway immediately relays <span className="mono">deposit_muxed</span> into the
+              selected sub-account on Testnet.
+            </p>
             <a
               href={`https://lab.stellar.org/r/testnet/contract/${vaultContractId}`}
               target="_blank"
               rel="noreferrer"
-              className="button primary full"
+              className="button secondary full"
             >
               Open vault_mux in Stellar Lab <ArrowUpRight size={14} />
             </a>
-
-            <p className="helper">
-              Browser-based <span className="mono">deposit_muxed</span> signing is not wired yet —
-              balances above are read live from Testnet RPC with zero local/simulated crediting.
-            </p>
           </div>
         </Panel>
       </div>

@@ -87,6 +87,22 @@ const agent = await stash.provisionAgent({ alias: "my-agent" });
 console.log("Agent W... address:", agent.muxedAddress, "sub_id:", agent.subId);
 
 const allAgents = await stash.listAgents();
+
+// Fund an agent sub-account (Varial-compatible 2-step relay)
+const prepared = await stash.prepareDepositMuxed({
+  from: "G...", // sender wallet address
+  muxedAddress: agent.muxedAddress,
+  asset: "USDC",
+  amount: "10.00",
+});
+// Sign prepared.unsignedTxXdr's auth entry (signAuthEntry), then relay deposit_muxed:
+const deposit = await stash.submitDepositMuxed({
+  signedXdr: "<SIGNED_TX_XDR>",
+  muxedAddress: agent.muxedAddress,
+  asset: "USDC",
+  amount: "10.00",
+});
+console.log("deposit_muxed:", deposit.explorerUrl, "transfer:", deposit.transferExplorerUrl);
 ```
 
 ### 4. Quantum-Safe Batch Payouts (`ML-DSA-65`)
@@ -103,8 +119,10 @@ const sim = await stash.simulateBatchPayout(payouts);
 
 // Execute the payout batch on Stellar Testnet
 const tx = await stash.executeBatchPayout(payouts);
-console.log("View tx:", tx.explorerUrl);
+console.log("View tx (Horizon Testnet):", tx.explorerUrl);
 ```
+
+*Note: Recipients of `EURC` or `USDC` must be activated on Stellar Testnet (Friendbot) and hold a trustline for that asset; otherwise `vault_mux` safely quarantines that item instead of reverting the batch. `USDT0` (SEP-41) requires no trustline.*
 
 ### 5. Live Transaction Explorer & WebSocket Feed
 Query indexed `x402`, `MPP`, and `VaultMux` payments or listen live.

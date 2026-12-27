@@ -6,7 +6,7 @@ import {
   inspectTransactionEnvelope,
   type ClassifierContext,
 } from "../decoder/classifier.js";
-import { getCursor, saveCursor, upsertTransaction } from "../db/repository.js";
+import { getCursor, pruneIndexedTransactions, saveCursor, upsertTransaction } from "../db/repository.js";
 import { pool } from "../db/pool.js";
 import type { FacilitatorRegistryEntry, IndexedTransaction } from "../types.js";
 
@@ -39,6 +39,7 @@ export class TestnetPoller {
   private server: rpc.Server;
   private timer: NodeJS.Timeout | null = null;
   private running = false;
+  private lastPrunedAt = 0;
 
   constructor() {
     this.server = new rpc.Server(config.rpcUrl);
@@ -157,12 +158,30 @@ export class TestnetPoller {
         ctx
       );
       if (decoded) {
+        // Optional free-tier filter: skip noisy heuristic transfers when INDEXER_VERIFIED_ONLY=true.
+        if (config.verifiedOnly && decoded.confidence === "heuristic") {
+          continue;
+        }
         const inserted = await ingestTransaction(decoded);
         if (inserted) insertedCount++;
       }
     }
 
     await saveCursor("soroban-testnet-events", latest.sequence, lastCursor);
+
+    // Periodically prune old heuristic/overflow rows to stay strictly under free-tier limits.
+    if (Date.now() - this.lastPrunedAt >= config.pruneIntervalMs) {
+      this.lastPrunedAt = Date.now();
+      const deleted = await pruneIndexedTransactions({
+        maxRows: config.maxRows,
+        retentionDays: config.retentionDays,
+      });
+      if (deleted > 0) {
+        console.log(
+          `[indexer:poller] pruned ${deleted} old/overflow row(s) (cap=${config.maxRows}, heuristic_retention=${config.retentionDays}d)`
+        );
+      }
+    }
     return insertedCount;
   }
 }

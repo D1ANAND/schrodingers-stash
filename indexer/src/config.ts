@@ -15,7 +15,12 @@ export const config = {
   vaultContractId: process.env.VAULT_MUX_CONTRACT_ID || "",
   pqControllerContractId: process.env.PQ_CONTROLLER_CONTRACT_ID || "",
   facilitatorAddress: process.env.FACILITATOR_PUBLIC_KEY || "",
-  pollIntervalMs: Number(process.env.INDEXER_POLL_INTERVAL_MS || 5000),
+  pollIntervalMs: Number(process.env.INDEXER_POLL_INTERVAL_MS || 15000),
+  // Free-tier DB guardrails (Supabase 500 MB / 5 GB egress safe defaults)
+  verifiedOnly: process.env.INDEXER_VERIFIED_ONLY === "true",
+  maxRows: Math.max(100, Number(process.env.INDEXER_MAX_ROWS || 5000)),
+  retentionDays: Math.max(1, Number(process.env.INDEXER_RETENTION_DAYS || 30)),
+  pruneIntervalMs: Number(process.env.INDEXER_PRUNE_INTERVAL_MS || 10 * 60 * 1000),
   assets: {
     USDC: {
       symbol: "USDC",

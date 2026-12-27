@@ -28,7 +28,7 @@ export const config = {
   mppChunkPriceDecimal: process.env.MPP_CHUNK_PRICE_DECIMAL || "0.0010000",
 
   geminiApiKey: process.env.GEMINI_API_KEY || "",
-  geminiModel: process.env.GEMINI_MODEL || "gemini-2.5-flash",
+  geminiModel: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
 
   deployerSecretKey: process.env.DEPLOYER_SECRET_KEY || "",
   facilitatorSecretKey: process.env.FACILITATOR_SECRET_KEY || "",

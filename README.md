@@ -103,11 +103,24 @@ const stream = await client.streamInference({
   onToken: (chunk) => process.stdout.write(chunk.token),
 });
 const closed = await client.closeChannel(); // settles accumulated balance on-chain in 1 tx
+const fresh = await client.deployNewChannel({ amountDecimal: "5.0000000", refundWaitingPeriod: 720 });
 
-// 3. CAP-84 omnibus vault & per-agent W... address provisioning
+// 3. CAP-84 omnibus vault, W... provisioning & Varial-compatible deposit relay
 const vault = await client.getVaultSummary();
 const agent = await client.provisionAgent({ alias: "research-copilot-01" });
 const agents = await client.listAgents();
+const depPrep = await client.prepareDepositMuxed({
+  from: "G...",
+  muxedAddress: agent.muxedAddress,
+  asset: "USDC",
+  amount: "10.00",
+});
+const depRes = await client.submitDepositMuxed({
+  signedXdr: "<SIGNED_TX_XDR>",
+  muxedAddress: agent.muxedAddress,
+  asset: "USDC",
+  amount: "10.00",
+});
 
 // 4. Post-quantum ML-DSA-65 batch payouts (always simulate two-pass first)
 const payouts = [{ recipient: "G...", asset: "USDT0" as const, amount: "0.50", subId: "1001" }];
@@ -166,7 +179,8 @@ schrodingers-stash/
 - **100% On-Chain Settlement:** Every `EURC`, `USDC`, and `USDT0` payment settles directly on **Stellar Testnet (Protocol 30)** via `@x402/stellar` and native Soroban contracts.
 - **Real-Time Wallet Monitoring:** `GET /api/v1/health/wallets` (plus startup logs and a top dashboard alert banner) tracks live `XLM`, `EURC`, `USDC`, and `USDT0` balances and trustlines across `CLIENT_PUBLIC_KEY`, `FACILITATOR_PUBLIC_KEY`, and `DEPLOYER_PUBLIC_KEY`.
 - **Explicit Signing Separation:** Human-initiated payments use **Varial** (`@stellar/varial-sdk`) for Soroban `signAuthEntry` browser pop-ups; backend execution is gated behind an explicit **Agent-to-Agent Simulation Mode** toggle.
-- **Auto-Drip Testnet `USDT0` Faucet:** Connecting a Varial wallet with `< 0.1 USDT0` automatically mints `10.0000000` Testnet `USDT0` via `POST /api/v1/faucet/usdt0` (`stellar:testnet` only, 60s cooldown).
+- **Auto-Drip Testnet `USDT0` Faucet:** Connecting a Varial wallet with `< 0.1 USDT0` automatically mints `10.0000000` Testnet `USDT0` via `POST /api/v1/faucet/usdt0` (`stellar:testnet` only, 60s cooldown), and clicking the connected wallet pill exposes a one-click **Add USDT0 Token to Varial** button (`varialSdk.addToken`).
+- **Free-Tier Indexer Guardrails:** Configurable via `INDEXER_POLL_INTERVAL_MS` (`15000` local / `30000` Render), `INDEXER_VERIFIED_ONLY` (`true` on Render to skip random heuristic transfers), `INDEXER_MAX_ROWS` (`5000` hard cap, prunes oldest heuristic rows first), `INDEXER_RETENTION_DAYS` (`30`), and `DISABLE_POLLER=true` kill switch.
 - **Verified Facilitator Registry:** `GET /v1/facilitators` tracks 6 verified Testnet entries: `x402.org` (Coinbase) signers, **OpenZeppelin Channels Testnet** (`GCNJB6V5YIODDSSCWXZ2VOKMRPRVZ2V723RRQS6STXE6NWTGVOJY35CN`), our VaultMux vault & facilitator, and our deployed MPP `one-way-channel`.
 
 ---
@@ -205,6 +219,9 @@ Verifies:
 - **MPP smoke test:** Each run of `verify-gateway.sh` calls `stream-demo`, advancing the channel's cumulative commitment by `0.0080000 USDT0` out of the `5.0000000 USDT0` funded channel (`verify-all.sh` intentionally does **not** auto-close the channel).
 - **Zero live external MPP traffic** currently exists on Stellar Testnet; `/explorer` honestly displays `0 MPP transactions` until the channel is closed or external MPP traffic appears.
 - **Facilitator registry:** Includes `x402.org` (Coinbase), OpenZeppelin Channels Testnet, VaultMux, and our MPP channel. Rail402 (DNS failed) and Vellar (`503`) are not auto-registered.
+- **Recipient activation & trustlines (`EURC` / `USDC`):** Classic Stellar assets require the recipient `G...` address to be funded on Testnet (via Friendbot) **and** hold a trustline for `EURC` or `USDC` before receiving payouts; otherwise `vault_mux` safely **quarantines** that payout (`payout_quarantined`) instead of reverting the batch. Pure SEP-41 `USDT0` does not require a trustline.
+- **Varial browser wallet `deposit_muxed` relay:** Because Varial's current extension XDR parser hangs on CAP-84 `W...` / nested sub-invocation auth entries, `/vault` deposits use a verified 2-step relay (Varial signs a flat `token.transfer` to the backend relay, and the gateway immediately executes `vault_mux.deposit_muxed` on Testnet).
+- **Live AI responses:** Set `GEMINI_API_KEY` (and optional `GEMINI_MODEL=gemini-3.5-flash-lite`) in `.env` for real variable-token AI responses on `/api/v1/ai-inference` and `/api/v1/mpp/stream-demo`.
 - **Render Free Tier** sleeps idle web services after 15 minutes (~30–60s cold start on wake).
 
 ---
@@ -252,6 +269,13 @@ curl http://localhost:3001/api/v1/vault/summary
 ```
 
 ### 4. Execute Post-Quantum ML-DSA-65 Batch Payouts (`pq_controller`)
+> **Before sending `EURC` or `USDC` payouts to a recipient `G...` address:**
+> 1. Make sure the recipient account is activated on Stellar Testnet (`https://friendbot.stellar.org?addr=<G_ADDR>`).
+> 2. Add the asset trustline in the recipient's wallet (`USDC` issuer: `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5`, `EURC` issuer: `GB3Q6QDZYTHWT7E5PVS3W7FUT5GVAFC5KSZFFLPU25GO7VTC3NM2ZTVO`).
+> 3. Make sure the source `SUB_ID` holds sufficient `virtual_balances` for that asset (fund it via `/vault` or `deposit_muxed`).
+>
+> *If a recipient is missing a trustline or a `SUB_ID` has insufficient balance, `vault_mux` keeps the batch running and safely quarantines that item (`payout_quarantined`) instead of reverting the whole batch. Pure SEP-41 `USDT0` does not require a trustline.*
+
 ```bash
 # Free two-pass Soroban RPC simulation (allocates CAP-87 CPU budget)
 curl -X POST http://localhost:3001/api/v1/payouts/simulate \

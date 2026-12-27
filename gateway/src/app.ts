@@ -6,9 +6,11 @@ import { config } from "./config.js";
 import { checkDbHealth } from "./db/pool.js";
 import { getMasterMuxedAddress, listAgents, registerAgent } from "./services/agents.js";
 import {
+  prepareDepositMuxedTx,
   readOnChainBatchNonce,
   readOnChainVaultLiabilities,
   readOnChainVaultTokenBalances,
+  submitSignedVaultTx,
 } from "./services/vault.js";
 import { checkAllWalletsHealth } from "./services/wallets.js";
 import {
@@ -327,6 +329,46 @@ export function createApp() {
       res.json({ agents });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post("/api/v1/vault/prepare-deposit", async (req: Request, res: Response) => {
+    const schema = z.object({
+      from: z.string().min(1),
+      muxedAddress: z.string().min(1),
+      asset: z.enum(["EURC", "USDT0", "USDC"]),
+      amount: z.string().min(1),
+    });
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid deposit payload", details: parsed.error.flatten() });
+      return;
+    }
+    try {
+      const prepared = await prepareDepositMuxedTx(parsed.data);
+      res.json(prepared);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post("/api/v1/vault/submit-deposit", async (req: Request, res: Response) => {
+    const schema = z.object({
+      signedXdr: z.string().min(1),
+      muxedAddress: z.string().min(1),
+      asset: z.enum(["EURC", "USDT0", "USDC"]),
+      amount: z.string().min(1),
+    });
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid submit-deposit payload", details: parsed.error.flatten() });
+      return;
+    }
+    try {
+      const result = await submitSignedVaultTx(parsed.data);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
     }
   });
 

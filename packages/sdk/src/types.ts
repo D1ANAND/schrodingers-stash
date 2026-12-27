@@ -171,6 +171,36 @@ export interface VaultSummary {
   }>;
 }
 
+export interface PrepareDepositParams {
+  from: string;
+  muxedAddress: string;
+  asset: SupportedAsset;
+  amount: string;
+}
+
+export interface PreparedDepositTx {
+  unsignedTxXdr: string;
+  validUntilLedgerSeq: number;
+  networkPassphrase: string;
+  relayAddress: string;
+  mode: "varial-transfer-relay";
+}
+
+export interface SubmitDepositParams {
+  signedXdr: string;
+  muxedAddress: string;
+  asset: SupportedAsset;
+  amount: string;
+}
+
+export interface SubmitDepositResult {
+  txHash: string;
+  transferTxHash: string;
+  ledgerSequence: number;
+  explorerUrl: string;
+  transferExplorerUrl: string;
+}
+
 export interface PayoutItem {
   recipient: string;
   asset: SupportedAsset;

@@ -12,10 +12,14 @@ import type {
   PayAndInferParams,
   PayAndInferResult,
   PayoutItem,
+  PrepareDepositParams,
+  PreparedDepositTx,
   PreparedX402Tx,
   SchrodingersStashClientOptions,
   StreamInferenceParams,
   StreamInferenceResult,
+  SubmitDepositParams,
+  SubmitDepositResult,
   SubscribeOptions,
   SupportedAsset,
   TransactionFilters,
@@ -278,6 +282,24 @@ export class SchrodingersStashClient {
   /** Register a new tenant/agent and derive a unique CAP-84 `W...` muxed contract address. */
   async provisionAgent(params: { alias: string }): Promise<AgentRecord> {
     return this.requestJson<AgentRecord>(`${this.gatewayUrl}/api/v1/agents`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    });
+  }
+
+  /** Build & simulate an unsigned `vault_mux.deposit_muxed` transaction for wallet signing. */
+  async prepareDepositMuxed(params: PrepareDepositParams): Promise<PreparedDepositTx> {
+    return this.requestJson<PreparedDepositTx>(`${this.gatewayUrl}/api/v1/vault/prepare-deposit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    });
+  }
+
+  /** Submit a signed deposit transfer XDR and relay `deposit_muxed` onto Stellar Testnet. */
+  async submitDepositMuxed(params: SubmitDepositParams): Promise<SubmitDepositResult> {
+    return this.requestJson<SubmitDepositResult>(`${this.gatewayUrl}/api/v1/vault/submit-deposit`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(params),

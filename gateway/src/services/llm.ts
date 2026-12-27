@@ -16,7 +16,7 @@ export async function generateGeminiResponse(prompt: string): Promise<LlmResult>
     throw new Error("GEMINI_API_KEY is not configured in .env");
   }
 
-  const model = config.geminiModel || "gemini-2.5-flash";
+  const model = config.geminiModel || "gemini-3.5-flash-lite";
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const res = await fetch(url, {

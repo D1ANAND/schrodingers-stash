@@ -11,6 +11,7 @@ import {
   Layers,
   Loader2,
   LogOut,
+  Plus,
   Radio,
   ShieldCheck,
   Wallet,
@@ -32,11 +33,14 @@ export function NavShell({ children }: { children: ReactNode }) {
   const {
     walletAddress,
     connecting,
+    addingToken,
     walletError,
+    tokenNotice,
     faucetNotice,
     modalOpen,
     setModalOpen,
     connectWallet,
+    addUsdt0Token,
     disconnectWallet,
     clearWalletError,
     clearFaucetNotice,
@@ -183,6 +187,17 @@ export function NavShell({ children }: { children: ReactNode }) {
               <span>{walletAddress}</span>
               <CopyButton value={walletAddress} label="Copy connected wallet address" />
             </div>
+            <button
+              type="button"
+              className="button primary full"
+              disabled={addingToken}
+              onClick={() => void addUsdt0Token()}
+            >
+              {addingToken ? <Loader2 size={14} className="spinner" /> : <Plus size={14} />}
+              {addingToken ? "Waiting for Varial…" : "Add USDT0 Token to Varial"}
+            </button>
+            {tokenNotice ? <p className="notice success">{tokenNotice}</p> : null}
+            {walletError ? <p className="notice error">{walletError}</p> : null}
             <button type="button" className="button secondary full" onClick={disconnectWallet}>
               <LogOut size={14} />
               Disconnect wallet
