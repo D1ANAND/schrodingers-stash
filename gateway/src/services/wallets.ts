@@ -1,11 +1,13 @@
 import {
   Address,
+  Asset,
   Contract,
   Keypair,
   StrKey,
   TransactionBuilder,
   rpc,
   scValToNative,
+  xdr,
 } from "@stellar/stellar-sdk";
 import { config } from "../config.js";
 
@@ -52,13 +54,18 @@ function derivePublicKey(secret: string | undefined, explicitPub: string | undef
   return "";
 }
 
-async function fetchUsdt0Balance(publicKey: string): Promise<string> {
-  const usdt0Id = config.assets.USDT0.contractId;
-  if (!usdt0Id || !StrKey.isValidContract(usdt0Id) || !publicKey) return "0.0000000";
+function formatStroops(raw: bigint): string {
+  const neg = raw < 0n;
+  const abs = neg ? -raw : raw;
+  return `${neg ? "-" : ""}${abs / 10_000_000n}.${(abs % 10_000_000n).toString().padStart(7, "0")}`;
+}
+
+async function fetchContractBalance(contractId: string, publicKey: string): Promise<string> {
+  if (!contractId || !StrKey.isValidContract(contractId) || !publicKey) return "0.0000000";
   try {
     const server = new rpc.Server(config.rpcUrl);
     const acc = await server.getAccount(publicKey);
-    const token = new Contract(usdt0Id);
+    const token = new Contract(contractId);
     const tx = new TransactionBuilder(acc, {
       fee: "100",
       networkPassphrase: config.networkPassphrase,
@@ -68,10 +75,90 @@ async function fetchUsdt0Balance(publicKey: string): Promise<string> {
       .build();
     const sim = await server.simulateTransaction(tx);
     if (!rpc.Api.isSimulationSuccess(sim) || !sim.result?.retval) return "0.0000000";
-    const raw = BigInt(scValToNative(sim.result.retval) ?? 0);
-    return `${raw / 10_000_000n}.${(raw % 10_000_000n).toString().padStart(7, "0")}`;
+    return formatStroops(BigInt(scValToNative(sim.result.retval) ?? 0));
   } catch {
     return "0.0000000";
+  }
+}
+
+/**
+ * Direct Soroban RPC fallback used when `horizon-testnet.stellar.org` returns HTTP 500
+ * or is temporarily unreachable. Reads live ledger state instead of reporting false 0.00 balances.
+ */
+async function inspectWalletViaRpc(publicKey: string): Promise<{
+  existsOnChain: boolean;
+  xlmBal: string;
+  eurcBal: string;
+  eurcHasTrustline: boolean;
+  usdcBal: string;
+  usdcHasTrustline: boolean;
+  usdt0Bal: string;
+} | null> {
+  try {
+    const server = new rpc.Server(config.rpcUrl);
+    const accountId = Keypair.fromPublicKey(publicKey).xdrAccountId();
+    const acctKey = xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId }));
+    const eurcTlKey = xdr.LedgerKey.trustline(
+      new xdr.LedgerKeyTrustLine({
+        accountId,
+        asset: new Asset("EURC", config.assets.EURC.issuer).toTrustLineXDRObject(),
+      })
+    );
+    const usdcTlKey = xdr.LedgerKey.trustline(
+      new xdr.LedgerKeyTrustLine({
+        accountId,
+        asset: new Asset("USDC", config.assets.USDC.issuer).toTrustLineXDRObject(),
+      })
+    );
+    const res = await server.getLedgerEntries(acctKey, eurcTlKey, usdcTlKey);
+    const entries = res.entries ?? [];
+    const acctData = entries.find((e) => e.val?.type === "account")?.val;
+    if (!acctData || acctData.type !== "account") {
+      return {
+        existsOnChain: false,
+        xlmBal: "0.0000000",
+        eurcBal: "0.0000000",
+        eurcHasTrustline: false,
+        usdcBal: "0.0000000",
+        usdcHasTrustline: false,
+        usdt0Bal: "0.0000000",
+      };
+    }
+    const xlmBal = formatStroops(BigInt(String(acctData.account.balance ?? 0)));
+    const tlEntries = entries.filter((e) => e.val?.type === "trustline");
+    let eurcHasTrustline = false;
+    let eurcBal = "0.0000000";
+    let usdcHasTrustline = false;
+    let usdcBal = "0.0000000";
+    for (const entry of tlEntries) {
+      if (entry.val?.type !== "trustline") continue;
+      const tl = entry.val.trustLine;
+      const assetObj = tl.asset as { assetCode?: () => Buffer; issuer?: unknown };
+      const code =
+        tl.asset.type === "assetTypeCreditAlphanum4"
+          ? String(tl.asset.alphaNum4.assetCode).replace(/\0/g, "")
+          : "";
+      void assetObj;
+      if (code === "EURC") {
+        eurcHasTrustline = true;
+        eurcBal = formatStroops(BigInt(String(tl.balance ?? 0)));
+      } else if (code === "USDC") {
+        usdcHasTrustline = true;
+        usdcBal = formatStroops(BigInt(String(tl.balance ?? 0)));
+      }
+    }
+    const usdt0Bal = await fetchContractBalance(config.assets.USDT0.contractId, publicKey);
+    return {
+      existsOnChain: true,
+      xlmBal,
+      eurcBal,
+      eurcHasTrustline,
+      usdcBal,
+      usdcHasTrustline,
+      usdt0Bal,
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -97,38 +184,64 @@ async function inspectWallet(
   }
 
   let existsOnChain = false;
-  let balances: Array<{
-    asset_type: string;
-    asset_code?: string;
-    asset_issuer?: string;
-    balance: string;
-  }> = [];
+  let horizonFailed = false;
+  let xlmBal = "0.0000000";
+  let eurcBal = "0.0000000";
+  let usdcBal = "0.0000000";
+  let usdt0Bal = "0.0000000";
+  let eurcHasTrustline = false;
+  let usdcHasTrustline = false;
 
   try {
     const resp = await fetch(`${config.horizonUrl}/accounts/${publicKey}`);
     if (resp.ok) {
       existsOnChain = true;
-      const data = (await resp.json()) as { balances?: typeof balances };
-      balances = data.balances ?? [];
+      const data = (await resp.json()) as {
+        balances?: Array<{
+          asset_type: string;
+          asset_code?: string;
+          asset_issuer?: string;
+          balance: string;
+        }>;
+      };
+      const balances = data.balances ?? [];
+      const xlmEntry = balances.find((b) => b.asset_type === "native");
+      const eurcEntry = balances.find(
+        (b) => b.asset_code === "EURC" && b.asset_issuer === config.assets.EURC.issuer
+      );
+      const usdcEntry = balances.find(
+        (b) => b.asset_code === "USDC" && b.asset_issuer === config.assets.USDC.issuer
+      );
+      xlmBal = xlmEntry?.balance ?? "0.0000000";
+      eurcBal = eurcEntry?.balance ?? "0.0000000";
+      eurcHasTrustline = Boolean(eurcEntry);
+      usdcBal = usdcEntry?.balance ?? "0.0000000";
+      usdcHasTrustline = Boolean(usdcEntry);
+      usdt0Bal = await fetchContractBalance(config.assets.USDT0.contractId, publicKey);
     } else if (resp.status === 404) {
       warnings.push(`${role} account ${publicKey} is not funded on Stellar Testnet yet.`);
+    } else {
+      horizonFailed = true;
     }
-  } catch (err) {
-    warnings.push(`Failed to reach Horizon Testnet for ${role}: ${(err as Error).message}`);
+  } catch {
+    horizonFailed = true;
   }
 
-  const xlmEntry = balances.find((b) => b.asset_type === "native");
-  const eurcEntry = balances.find(
-    (b) => b.asset_code === "EURC" && b.asset_issuer === config.assets.EURC.issuer
-  );
-  const usdcEntry = balances.find(
-    (b) => b.asset_code === "USDC" && b.asset_issuer === config.assets.USDC.issuer
-  );
-  const usdt0Bal = existsOnChain ? await fetchUsdt0Balance(publicKey) : "0.0000000";
-
-  const xlmBal = xlmEntry?.balance ?? "0.0000000";
-  const eurcBal = eurcEntry?.balance ?? "0.0000000";
-  const usdcBal = usdcEntry?.balance ?? "0.0000000";
+  // Fallback to live Soroban RPC ledger state if Horizon returns 500 or times out.
+  if (horizonFailed) {
+    const rpcState = await inspectWalletViaRpc(publicKey);
+    if (rpcState) {
+      existsOnChain = rpcState.existsOnChain;
+      xlmBal = rpcState.xlmBal;
+      eurcBal = rpcState.eurcBal;
+      eurcHasTrustline = rpcState.eurcHasTrustline;
+      usdcBal = rpcState.usdcBal;
+      usdcHasTrustline = rpcState.usdcHasTrustline;
+      usdt0Bal = rpcState.usdt0Bal;
+    } else {
+      warnings.push(`Horizon Testnet and Soroban RPC temporarily unavailable for ${role}.`);
+    }
+  }
 
   const assets: WalletAssetHealth[] = [
     {
@@ -141,14 +254,14 @@ async function inspectWallet(
     {
       asset: "EURC",
       balance: eurcBal,
-      hasTrustline: Boolean(eurcEntry),
+      hasTrustline: eurcHasTrustline,
       threshold: THRESHOLDS.EURC.toFixed(7),
       lowBalance: Number(eurcBal) < THRESHOLDS.EURC,
     },
     {
       asset: "USDC",
       balance: usdcBal,
-      hasTrustline: Boolean(usdcEntry),
+      hasTrustline: usdcHasTrustline,
       threshold: THRESHOLDS.USDC.toFixed(7),
       lowBalance: Number(usdcBal) < THRESHOLDS.USDC,
     },
@@ -161,20 +274,22 @@ async function inspectWallet(
     },
   ];
 
-  if (Number(xlmBal) < THRESHOLDS.XLM) {
+  // Skip false low-balance/trustline warnings if both Horizon and RPC were unreachable.
+  const unreachable = horizonFailed && !existsOnChain && warnings.length > 0;
+  if (!unreachable && Number(xlmBal) < THRESHOLDS.XLM) {
     warnings.push(
       `${role} (${publicKey}) XLM gas is low (${xlmBal} XLM < ${THRESHOLDS.XLM}). Fund via https://friendbot.stellar.org?addr=${publicKey}`
     );
   }
 
   // Only CLIENT needs EURC/USDC/USDT0 payment balances; DEPLOYER & FACILITATOR only sponsor XLM fees.
-  if (role === "CLIENT") {
+  if (!unreachable && role === "CLIENT") {
     if (!secretConfigured) {
       warnings.push(
         `CLIENT_SECRET_KEY is empty in .env — Agent-to-Agent Simulation mode is disabled until restored.`
       );
     }
-    if (!eurcEntry) {
+    if (!eurcHasTrustline) {
       warnings.push(
         `CLIENT (${publicKey}) is missing EURC trustline. Add trustline for issuer ${config.assets.EURC.issuer} in Stellar Lab.`
       );
@@ -183,7 +298,7 @@ async function inspectWallet(
         `CLIENT (${publicKey}) EURC balance is low (${eurcBal} EURC). Fund via https://faucet.circle.com/ (Stellar Testnet).`
       );
     }
-    if (!usdcEntry) {
+    if (!usdcHasTrustline) {
       warnings.push(
         `CLIENT (${publicKey}) is missing USDC trustline. Add trustline for issuer ${config.assets.USDC.issuer} in Stellar Lab.`
       );
