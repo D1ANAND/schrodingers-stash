@@ -13,7 +13,8 @@
 | **Live Dapp** | https://schrodingers-stash.vercel.app |
 | **Live Gateway** | https://schrodingers-stash-gateway.onrender.com/health |
 | **Live Indexer** | https://schrodingers-stash-indexer.onrender.com/health |
-| **Demo Video** | *Add 60s demo video link* |
+| **Demo Video** | https://youtu.be/c-J5aoeL3Lg |
+| **Pitch Deck** | https://schrodingers-stash-flipbook.lovable.app/ |
 
 ---
 
