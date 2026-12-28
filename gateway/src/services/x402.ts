@@ -163,6 +163,8 @@ export async function verifyAndSettlePayment(
     areFeesSponsored: true,
     // Official Testnet USDC/EURC SAC simulations can exceed the SDK's default 50,000 stroop ceiling.
     maxTransactionFeeStroops: 5_000_000,
+    // Bid above default 100 stroops so settlements aren't evicted during congested Testnet ledgers (~0.001 XLM).
+    inclusionFeeStroops: 10_000,
   });
 
   // @x402/stellar v2.35.0 validates transferEvent.to against the base C... contract address.
@@ -184,7 +186,11 @@ export async function verifyAndSettlePayment(
 
   const settleRes = await facilitator.settle(x402Payload, facilitatorReq);
   if (!settleRes.success) {
-    throw new Error(`On-chain x402 settlement failed: ${settleRes.errorReason || "settlement rejected"}`);
+    const detail = [settleRes.errorReason || "settlement rejected", settleRes.errorMessage, settleRes.transaction ? `tx=${settleRes.transaction}` : ""]
+      .filter(Boolean)
+      .join(" | ");
+    console.error("[x402:settle] failed:", detail);
+    throw new Error(`On-chain x402 settlement failed: ${detail}`);
   }
 
   // Fetch confirmed ledger sequence from Stellar Testnet RPC for accurate indexing.
