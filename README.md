@@ -10,7 +10,7 @@
 | :--- | :--- |
 | **npm SDK** | [`schrodingers-stash-sdk`](https://www.npmjs.com/package/schrodingers-stash-sdk) (`npm install schrodingers-stash-sdk`) |
 | **GitHub** | https://github.com/D1ANAND/schrodingers-stash |
-| **Live Demo** | https://schrodingers-stash.vercel.app |
+| **Live Dapp** | https://schrodingers-stash.vercel.app |
 | **Live Gateway** | https://schrodingers-stash-gateway.onrender.com/health |
 | **Live Indexer** | https://schrodingers-stash-indexer.onrender.com/health |
 | **Demo Video** | *Add 60s demo video link* |
